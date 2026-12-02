@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Secrets and local data
+.env
+storage/
+testpilot.db
+.ruff_cache/
+.pytest_cache/

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact</title><link rel="icon" href="data:,"></head>
+<body><header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/about.html">About</a> <a href="/contact.html">Contact</a> <a href="/signup.html">Sign up</a> <a href="/wide.html">Gallery</a> <a href="/missing-page.html">Pricing</a></nav></header><main>
+<h1>Contact us</h1>
+<form action="/contact.html" method="get">
+  <label for="name">Name</label> <input id="name" name="name" required>
+  <label for="email">Email</label> <input id="email" name="email" type="email" required>
+  <label for="message">Message</label> <textarea id="message" name="message" maxlength="50"></textarea>
+  <button type="submit">Send</button>
+</form>
+<button id="stats" type="button" onclick="fetch(&quot;/api/stats&quot;)">Load stats</button>
+</main></body></html>

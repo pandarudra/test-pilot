@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TestPilot report · {{ project.name }} · run #{{ run.id }}</title>
+<style>
+  :root { --ink:#000; --muted:#5c5c5c; --line:#e6e6e6; --soft:#f5f5f5; --pass:#c7f0d4; --fail:#ffd6cc; --err:#fff1b8; --lime:#e4ff97; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 40px; line-height: 1.1; letter-spacing: -0.8px; font-weight: 500; margin: 8px 0 4px; }
+  h2 { font-size: 22px; font-weight: 600; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  .eyebrow { font: 12px ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .block { background: var(--lime); border-radius: 16px; padding: 24px; margin-top: 24px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+  .stat b { display: block; font-size: 32px; font-weight: 500; letter-spacing: -0.6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font: 12px ui-monospace, Menlo, monospace; text-transform: uppercase; color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--soft); }
+  .passed { background: var(--pass); } .failed { background: var(--fail); } .error, .skipped { background: var(--err); }
+  .critical, .high { background: var(--fail); } .medium { background: var(--err); } .low { background: var(--soft); }
+  .bug { border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin: 16px 0; break-inside: avoid; }
+  .bug img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--soft); padding: 10px; border-radius: 8px; font-size: 12px; }
+  ol, ul { margin: 6px 0; padding-left: 20px; }
+  .ai { background: #ece4ff; border-radius: 12px; padding: 14px 16px; margin-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow" style="display:flex;align-items:center;gap:8px">
+    <svg viewBox="0 0 32 32" width="18" height="18" fill="none" aria-hidden="true">
+      <circle cx="16" cy="16" r="16" fill="#000"/>
+      <path d="M9.2 14.0C8.4 13.7 8.5 12.6 9.3 12.3L22.1 8.5C22.9 8.3 23.7 9.1 23.5 9.9L19.7 22.7C19.4 23.5 18.3 23.6 18.0 22.8L15.9 17.4C15.7 16.9 15.1 16.3 14.6 16.1L9.2 14.0Z" fill="#E4FF97"/>
+      <circle cx="10.4" cy="21.6" r="2.25" fill="#E4FF97"/>
+    </svg>
+    TestPilot QA report
+  </div>
+  <h1>{{ project.name }}</h1>
+  <div class="muted">{{ project.base_url }} · Run #{{ run.id }} · {{ run.status }} · {{ run.started_at.strftime('%Y-%m-%d %H:%M UTC') if run.started_at else '' }}</div>
+
+  <section class="block">
+    <div class="stats">
+      <div class="stat"><b>{{ run.total }}</b>tests</div>
+      <div class="stat"><b>{{ run.passed }}</b>passed</div>
+      <div class="stat"><b>{{ run.failed }}</b>failed</div>
+      <div class="stat"><b>{{ run.errored }}</b>automation errors</div>
+      <div class="stat"><b>{{ success_rate }}</b>success rate</div>
+      <div class="stat"><b>{{ bugs|length }}</b>bugs</div>
+    </div>
+  </section>
+
+  <h2>Summary</h2>
+  <p>
+    {{ run.passed }} of {{ run.total }} tests passed.
+    {% if bugs %}{{ bugs|length }} distinct issue(s) were found{% if by_severity %} ({% for s, n in by_severity.items() %}{{ n }} {{ s }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.{% else %}No bugs were found in this run.{% endif %}
+    {% if run.errored %}{{ run.errored }} test(s) could not be completed because of automation or environment problems; they are listed separately and are not counted as bugs.{% endif %}
+  </p>
+  {% if by_category %}
+  <table><tr><th>Category</th><th>Bugs</th></tr>
+    {% for c, n in by_category.items() %}<tr><td>{{ c }}</td><td>{{ n }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+
+  <h2>Bugs</h2>
+  {% for bug in bugs %}
+  <div class="bug">
+    <span class="pill {{ bug.severity }}">{{ bug.severity }}</span> <span class="pill">{{ bug.category }}</span>
+    <span class="muted">· {{ bug.test_key or '' }} · seen {{ bug.occurrences }}×</span>
+    <h3 style="margin-top:8px">{{ bug.title }}</h3>
+    <div class="muted">{{ bug.affected_url }}</div>
+    <p>{{ bug.description }}</p>
+    <strong>Steps to reproduce</strong>
+    <ol>{% for s in bug.reproduction_steps %}<li>{{ s }}</li>{% endfor %}</ol>
+    {% if bug.console_logs %}<strong>Console</strong><pre>{{ bug.console_logs[:5]|join('\n') }}</pre>{% endif %}
+    {% if bug.network_logs %}<strong>Failed requests</strong><pre>{% for n in bug.network_logs[:5] %}{{ n.method }} {{ n.url }} -> {{ n.status or n.failure }}
+{% endfor %}</pre>{% endif %}
+    {% if bug.ai_analysis %}
+    <div class="ai">
+      <div class="eyebrow">AI analysis · {{ bug.ai_analysis.confidence }} confidence · {{ bug.ai_analysis.failure_type }}</div>
+      <p>{{ bug.ai_analysis.summary }}</p>
+      {% if bug.ai_analysis.hypotheses %}<strong>Hypotheses</strong><ul>{% for h in bug.ai_analysis.hypotheses %}<li>{{ h }}</li>{% endfor %}</ul>{% endif %}
+      {% if bug.ai_analysis.suggested_fixes %}<strong>Suggested fixes</strong><ul>{% for f in bug.ai_analysis.suggested_fixes %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
+    {% if images.get(bug.screenshot_path) %}<img src="{{ images[bug.screenshot_path] }}" alt="Screenshot at failure">{% endif %}
+  </div>
+  {% else %}
+  <p class="muted">None.</p>
+  {% endfor %}
+
+  <h2>Test results</h2>
+  <table>
+    <tr><th>Test</th><th>Status</th><th>Result</th><th>Time</th></tr>
+    {% for e in executions %}
+    <tr>
+      <td><span class="eyebrow">{{ e.test_key }}</span><br>{{ e.test_title }}</td>
+      <td><span class="pill {{ e.status }}">{{ e.status }}</span></td>
+      <td>{{ e.error_message or 'All checks passed' }}</td>
+      <td>{{ (e.duration_ms / 1000)|round(1) }}s</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted" style="margin-top:40px">Generated by TestPilot. Every pass/fail above comes from a deterministic check executed in a real browser; AI text is advisory.</p>
+</main>
+</body>
+</html>
