@@ -43,6 +43,7 @@ class ExecutionStatus(StrEnum):
     failed = "failed"
     error = "error"  # infrastructure / automation problem, not an app defect
     skipped = "skipped"
+    review = "needs_review"  # no defect proven, but a human has to answer a question (see Bug.expected_behavior)
 
 
 class TestCategory(StrEnum):
@@ -77,7 +78,8 @@ class BugCategory(StrEnum):
 class BugStatus(StrEnum):
     open = "open"
     resolved = "resolved"
-    ignored = "ignored"
+    ignored = "ignored"  # also "works as intended" for needs_review items
+    needs_review = "needs_review"  # not a proven bug: something the engine cannot judge without the owner's answer
 
 
 def _enum(e: type[StrEnum]) -> Enum:
@@ -138,6 +140,8 @@ class Exploration(_Job, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     pages_found: Mapped[int] = mapped_column(Integer, default=0)
+    # AI-recorded multi-step flows (PlannedTest dicts); generate_tests turns them into test cases.
+    journeys: Mapped[list[dict]] = mapped_column(JSON, default=list)
 
     project: Mapped[Project] = relationship(back_populates="explorations", lazy="joined")
     pages: Mapped[list["DiscoveredPage"]] = relationship(back_populates="exploration")
@@ -218,6 +222,7 @@ class TestRun(_Job, Base):
     passed: Mapped[int] = mapped_column(Integer, default=0)
     failed: Mapped[int] = mapped_column(Integer, default=0)
     errored: Mapped[int] = mapped_column(Integer, default=0)
+    needs_review: Mapped[int] = mapped_column(Integer, default=0)
     current_test: Mapped[str] = mapped_column(String(300), default="")
     current_url: Mapped[str] = mapped_column(String(2048), default="")
     last_screenshot: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -280,6 +285,8 @@ class Bug(Base):
     network_logs: Mapped[list[dict]] = mapped_column(JSON, default=list)
     screenshot_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     ai_analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    proposal: Mapped[str | None] = mapped_column(Text, nullable=True)  # what the engine thinks the control should do
+    expected_behavior: Mapped[str | None] = mapped_column(Text, nullable=True)  # the owner's answer
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
     first_seen: Mapped[datetime] = _ts()
     last_seen: Mapped[datetime] = _ts()

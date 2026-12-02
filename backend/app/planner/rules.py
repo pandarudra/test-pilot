@@ -9,6 +9,7 @@ from app.security.url_guard import normalize_url
 
 MAX_LINK_TESTS_PER_PAGE = 8
 MAX_RESPONSIVE_PAGES = 8
+MAX_BUTTON_TESTS_PER_PAGE = 10
 VIEWPORTS = {"mobile": (375, 812), "tablet": (768, 1024)}
 
 
@@ -55,8 +56,9 @@ def _health(page: DiscoveredPage) -> PlannedTest:
             TestStep(action="assert_http_ok", description="Document responds with 2xx/3xx"),
             TestStep(action="assert_no_console_errors", description="No JavaScript errors"),
             TestStep(action="assert_no_failed_requests", description="No failed same-site requests"),
+            TestStep(action="assert_no_bad_text", description="No 'undefined', 'NaN' or template text on the page"),
         ],
-        expected_result="Page returns a successful status with no console errors or failed requests.",
+        expected_result="Page returns a successful status with no console errors, failed requests or broken text.",
     )
 
 
@@ -115,12 +117,15 @@ def _form_tests(page: DiscoveredPage) -> list[PlannedTest]:
                     priority=Priority.high,
                     start_url=page.url,
                     steps=[
+                        TestStep(action="observe", description="Remember the page before submitting"),
                         TestStep(action="click", selector=submit["selector"], description="Submit empty form"),
                         *stay,
                         TestStep(action="assert_field_invalid", selector=first["selector"],
                                  description=f"'{first['label'] or first['name']}' is flagged invalid"),
+                        TestStep(action="assert_no_success_feedback",
+                                 description="No 'thank you / sent / success' message for an empty form"),
                     ],
-                    expected_result="The form is not submitted and the first required field reports an error.",
+                    expected_result="The form is not submitted, no success message appears, and the first required field reports an error.",
                 )
             )
         for f in fields:
@@ -139,9 +144,12 @@ def _form_tests(page: DiscoveredPage) -> list[PlannedTest]:
                         steps=[
                             *fill,
                             TestStep(action="fill", selector=f["selector"], value="not-an-email", description="Enter malformed email"),
+                            TestStep(action="observe", description="Remember the page before submitting"),
                             TestStep(action="click", selector=submit["selector"], description="Submit"),
                             TestStep(action="assert_field_invalid", selector=f["selector"], value="not-an-email",
                                      description="Email flagged invalid and form not submitted"),
+                            TestStep(action="assert_no_success_feedback",
+                                     description="No success message for a malformed email"),
                         ],
                         expected_result="The malformed email is flagged and the form is not accepted.",
                     )
@@ -176,12 +184,15 @@ def _form_tests(page: DiscoveredPage) -> list[PlannedTest]:
                     steps=[
                         *[TestStep(action="fill", selector=f["selector"], value=v, description=f"Fill {f['name'] or f['label']}")
                           for f, v in fillable],
+                        TestStep(action="observe", description="Remember the page before submitting"),
                         TestStep(action="click", selector=submit["selector"], description="Submit"),
                         TestStep(action="assert_http_ok", description="Result page responds successfully"),
                         TestStep(action="assert_no_console_errors", description="No JavaScript errors"),
                         TestStep(action="assert_no_failed_requests", description="No failed requests"),
+                        TestStep(action="assert_no_bad_text", description="No broken text after submitting"),
+                        TestStep(action="assert_effect", description="The visitor gets some feedback or lands somewhere new"),
                     ],
-                    expected_result="The form submits without errors.",
+                    expected_result="The form submits without errors and the visitor sees a result.",
                 )
             )
     return out
@@ -204,14 +215,17 @@ def _button_tests(page: DiscoveredPage) -> list[PlannedTest]:
                 steps=[
                     TestStep(action="assert_element", selector=b["selector"], state="visible", description="Button visible"),
                     TestStep(action="assert_element", selector=b["selector"], state="enabled", description="Button enabled"),
+                    TestStep(action="observe", description="Remember the page before clicking"),
                     TestStep(action="click", selector=b["selector"], description=f"Click '{b['text']}'"),
                     TestStep(action="assert_no_console_errors", description="Click raises no JavaScript errors"),
                     TestStep(action="assert_no_failed_requests", description="Click causes no failed requests"),
+                    TestStep(action="assert_no_bad_text", description="Click leaves no broken text"),
+                    TestStep(action="assert_effect", description=f"Clicking '{b['text']}' visibly does something"),
                 ],
-                expected_result="The button responds without errors.",
+                expected_result="The button responds without errors and something visible changes.",
             )
         )
-    return out[:6]
+    return out[:MAX_BUTTON_TESTS_PER_PAGE]
 
 
 def _responsive_tests(page: DiscoveredPage) -> list[PlannedTest]:

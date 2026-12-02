@@ -10,7 +10,7 @@ import { useJobStream, useQueries, useQuery, useUI } from "@/lib/store";
 import { LiveLog } from "@/components/views/ProjectOverview";
 import { A, Badge, Button, Caption, ErrorState, HorizonPanel, Loading, PageHeader, Pre, Progress, Segmented, SectionTitle, Stat, TextLink, Window, pct, when } from "@/components/ui";
 
-type Filter = "all" | "failed" | "error" | "passed";
+type Filter = "all" | "failed" | "needs_review" | "error" | "passed";
 const PAGE_SIZE = 25;
 
 export default function RunDetail() {
@@ -26,7 +26,7 @@ export default function RunDetail() {
   const results = usePaged<Execution>(`/api/runs/${id}/executions`, { status: filter === "all" ? undefined : filter }, PAGE_SIZE);
 
   // While running, refetch the results on screen each time another test finishes.
-  const finished = run ? run.passed + run.failed + run.errored : 0;
+  const finished = run ? run.passed + run.failed + run.errored + run.needs_review : 0;
   useEffect(() => {
     if (running && finished) useQueries.getState().invalidate(`/api/runs/${id}/executions`);
   }, [running, finished, id]);
@@ -45,7 +45,7 @@ export default function RunDetail() {
   if (!run) return <Loading />;
   const done = run.passed + run.failed;
   const shot = evidence(run.last_screenshot_url);
-  const counts: Record<Filter, number> = { all: run.passed + run.failed + run.errored, failed: run.failed, error: run.errored, passed: run.passed };
+  const counts: Record<Filter, number> = { all: run.passed + run.failed + run.errored + run.needs_review, failed: run.failed, needs_review: run.needs_review, error: run.errored, passed: run.passed };
   const shown = results.items;
   const bad = !running && (run.failed > 0 || run.status === "failed");
 
@@ -67,10 +67,11 @@ export default function RunDetail() {
           <Badge onDark value={run.status} />
           <span className="caption text-white/80">{when(run.started_at)}{run.finished_at && ` to ${when(run.finished_at)}`}</span>
         </p>
-        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-5">
+        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-6">
           <Stat onDark label="Tests" value={run.total} />
           <Stat onDark label="Passed" value={run.passed} />
           <Stat onDark label="Failed" value={run.failed} note="App defects" />
+          <Stat onDark label="Questions" value={run.needs_review} note="Need your answer, not bugs" />
           <Stat onDark label="Errors" value={run.errored} note="Automation, not bugs" />
           <Stat onDark label="Success rate" value={done ? pct(run.passed / done) : "—"} />
         </div>
@@ -91,7 +92,7 @@ export default function RunDetail() {
             label="Filter results"
             value={filter}
             onChange={setFilter}
-            options={(["all", "failed", "error", "passed"] as const).map((f) => ({ value: f, label: `${f === "error" ? "errors" : f} ${counts[f]}` }))}
+            options={(["all", "failed", "needs_review", "error", "passed"] as const).map((f) => ({ value: f, label: `${f === "error" ? "errors" : f === "needs_review" ? "questions" : f} ${counts[f]}` }))}
           />
           {results.error && <div className="mt-8"><ErrorState message={results.error} onRetry={results.reload} /></div>}
           {shown.length === 0 && !results.loading && !results.placeholder ? (

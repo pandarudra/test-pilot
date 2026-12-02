@@ -40,3 +40,30 @@ async def analyze_bug(bug: Bug, expected_result: str = "") -> dict:
     analysis["model"] = settings.llm_model
     analysis["generated_at"] = datetime.now(UTC).isoformat()
     return analysis
+
+
+REVIEW_SYSTEM = """You are a senior QA engineer. An automated browser test found a control or form whose effect it cannot judge:
+it changed nothing observable (or an expectation was not met). The site owner has not said what it should do.
+Use ONLY the evidence given. Propose, in plain words, the most plausible intended behavior and one question for the owner.
+Return {"summary": "<proposed behavior in one or two sentences, starting with a verb>",
+        "question": "<one short question for the owner>",
+        "failure_type": "needs_owner_input", "confidence": "low"|"medium"|"high"}"""
+
+
+async def propose_behavior(bug: Bug) -> dict:
+    evidence = {
+        "title": bug.title,
+        "affected_url": bug.affected_url,
+        "observed": bug.description,
+        "steps": bug.reproduction_steps,
+        "deterministic_guess": bug.proposal,
+    }
+    result = await chat_json(REVIEW_SYSTEM, "Evidence:\n" + untrusted(evidence))
+    return {
+        "summary": result.get("summary"),
+        "question": result.get("question"),
+        "failure_type": "needs_owner_input",
+        "confidence": result.get("confidence"),
+        "model": settings.llm_model,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }

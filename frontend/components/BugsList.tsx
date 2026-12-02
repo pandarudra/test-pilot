@@ -33,6 +33,7 @@ export function BugsList({ projectId }: { projectId?: string }) {
           onChange={(v) => set("status", v)}
           options={[
             { value: "open", label: "Open" },
+            { value: "needs_review", label: "Questions" },
             { value: "resolved", label: "Resolved" },
             { value: "ignored", label: "Ignored" },
             { value: "", label: "All" },
@@ -55,7 +56,7 @@ export function BugsList({ projectId }: { projectId?: string }) {
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && <Loading />}
       {!loading && list.page && total === 0 && (
-        <Empty title={filters.status === "open" && !search && !filters.severity && !filters.category ? "No open bugs" : "No bugs match these filters"}>
+        <Empty title={filters.status === "needs_review" ? "No open questions" : filters.status === "open" && !search && !filters.severity && !filters.category ? "No open bugs" : "No bugs match these filters"}>
           A bug appears here when one of a test&rsquo;s checks fails in the browser.
         </Empty>
       )}
@@ -99,7 +100,12 @@ function BugRow({ bug }: { bug: Bug }) {
         <div className="quiet truncate">{bug.affected_url}</div>
       </div>
       <div className="flex items-start gap-2 md:justify-end">
-        {bug.status === "open" ? (
+        {bug.status === "needs_review" ? (
+          <>
+            <Link href={`/bugs/${bug.id}`} className="inline-flex min-h-9 items-center rounded-full bg-ink px-3 text-[12px] font-[500] text-canvas">Answer</Link>
+            {action("ignored", "Works as intended", Check)}
+          </>
+        ) : bug.status === "open" ? (
           <>
             {action("resolved", "Resolve", Check)}
             {action("ignored", "Ignore", EyeOff)}

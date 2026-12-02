@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FAQ</title></head><body><header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/products.html">Products</a> <a href="/cart.html">Cart</a> <a href="/login.html">Login</a> <a href="/contact.html">Contact</a> <a href="/faq.html">FAQ</a> <a href="/clean.html">Feedback</a></nav></header><main>
+<h1>FAQ</h1>
+<!-- D11: mobile overflow via fixed-width table -->
+<table style="width:900px" border="1"><tr><td>Question</td><td>Answer</td></tr></table>
+<!-- D12: accordion toggle button has no accessible name -->
+<button id="acc" type="button" onclick="document.getElementById('a').hidden=!document.getElementById('a').hidden"></button>
+<div id="a" hidden>Answer text</div>
+<!-- D13: same-site API call returns 500 on load -->
+<script>fetch('/api/faq-meta');</script>
+<!-- D14: link to /terms that redirects nowhere (404) in footer -->
+<footer><a href="/terms.html">Terms</a></footer>
+</main></body></html>

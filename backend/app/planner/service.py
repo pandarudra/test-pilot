@@ -3,9 +3,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.llm import LLMError
 from app.explorer.crawler import latest_pages
-from app.models import Project, TestCase, TestCategory
+from app.models import Exploration, Project, TestCase, TestCategory
 from app.planner import ai, rules
 from app.schemas import GenerateResult, PlannedTest
+from app.security.url_guard import normalize_url
 
 CAPABILITIES = {
     TestCategory.responsive: ["navigate", "viewport"],
@@ -45,6 +46,14 @@ async def generate_tests(db: AsyncSession, project: Project, use_ai: bool, repla
         await db.flush()
 
     planned = [(t, pid, "rule") for t, pid in rules.generate(pages, project.base_url)]
+    # Journeys the explorer recorded: plain deterministic tests now, so they cost nothing to replay.
+    exploration = await db.get(Exploration, pages[0].exploration_id)
+    by_url = {normalize_url(p.url): p.id for p in pages}
+    for raw in (exploration.journeys if exploration else []) or []:
+        try:
+            planned.append((PlannedTest.model_validate(raw), by_url.get(normalize_url(raw["start_url"]), pages[0].id), "journey"))
+        except (ValueError, KeyError):
+            continue  # a journey recorded under an older schema is skipped, not fatal
     ai_error, ai_rejected, ai_count = None, 0, 0
     if use_ai:
         try:
@@ -68,8 +77,9 @@ async def generate_tests(db: AsyncSession, project: Project, use_ai: bool, repla
     await db.commit()
     return GenerateResult(
         created=len(planned),
-        rule_based=len(planned) - ai_count,
+        rule_based=sum(1 for _, _, src in planned if src == "rule"),
         ai_generated=ai_count,
+        journeys=sum(1 for _, _, src in planned if src == "journey"),
         ai_rejected=ai_rejected,
         ai_error=ai_error,
     )

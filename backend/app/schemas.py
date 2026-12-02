@@ -43,6 +43,11 @@ Action = Literal[
     "assert_field_invalid",
     "assert_max_length",
     "assert_no_a11y_violations",
+    "observe",  # remember the page state; later assert_effect / assert_no_success_feedback compare against it
+    "assert_effect",  # something observable changed since `observe` (else: needs review, not a failure)
+    "assert_no_bad_text",  # no "undefined", "NaN", "[object Object]", "{{ }}" or placeholder text rendered
+    "assert_no_success_feedback",  # no new "thank you / sent / success" text since `observe`
+    "assert_text_absent",
 ]
 ALLOWED_KEYS = {"Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Space"}
 
@@ -52,6 +57,7 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "fill": ("selector", "value"),
     "press": ("key",),
     "wait_for_text": ("text",),
+    "assert_text_absent": ("text",),
     "set_viewport": ("width", "height"),
     "assert_url": ("match", "value"),
     "assert_text_visible": ("text",),
@@ -76,6 +82,8 @@ class TestStep(BaseModel):
     height: int | None = Field(default=None, ge=200, le=3000)
     match: Literal["equals", "contains", "not_contains", "path_equals"] | None = None
     state: Literal["visible", "hidden", "exists", "enabled", "disabled"] | None = None
+    # Written by an AI journey: a failure means "the engine cannot tell if this is a bug", so it goes to review.
+    soft: bool = False
 
     @model_validator(mode="after")
     def _check_fields(self) -> "TestStep":
@@ -219,6 +227,7 @@ class GenerateResult(BaseModel):
     ai_generated: int
     ai_rejected: int
     ai_error: str | None = None
+    journeys: int = 0
 
 
 class TestCaseOut(ORM):
@@ -272,6 +281,7 @@ class RunOut(JobOut):
     passed: int
     failed: int
     errored: int
+    needs_review: int = 0
     current_test: str
     current_url: str
     test_case_ids: list[int] | None
@@ -299,13 +309,22 @@ class BugOut(WithScreenshot):
     console_logs: list[str]
     network_logs: list[dict]
     ai_analysis: dict | None
+    proposal: str | None = None
+    expected_behavior: str | None = None
     occurrences: int
     first_seen: datetime
     last_seen: datetime
 
 
 class BugPatch(BaseModel):
-    status: BugStatus
+    status: BugStatus | None = None
+    expected_behavior: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _something(self) -> "BugPatch":
+        if self.status is None and self.expected_behavior is None:
+            raise ValueError("send a status, an expected_behavior, or both")
+        return self
 
 
 class Page[T](BaseModel):
@@ -331,6 +350,7 @@ class DashboardStats(BaseModel):
     passed: int
     failed: int
     errored: int
+    needs_review: int = 0
     open_bugs: int
     success_rate: float | None
     bugs_by_severity: dict[str, int]
@@ -341,6 +361,8 @@ class SettingsOut(BaseModel):
     llm_enabled: bool
     llm_model: str
     llm_base_url: str
+    llm_model_available: bool | None = None  # None = unknown (not configured or endpoint cannot list models)
+    llm_models: list[str] = Field(default_factory=list)
     browser_engine: str
     engines: dict[str, dict]
     allow_private_targets: bool

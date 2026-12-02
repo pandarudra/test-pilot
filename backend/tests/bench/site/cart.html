@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Cart</title></head><body><header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/products.html">Products</a> <a href="/cart.html">Cart</a> <a href="/login.html">Login</a> <a href="/contact.html">Contact</a> <a href="/faq.html">FAQ</a> <a href="/clean.html">Feedback</a></nav></header><main>
+<h1>Your cart</h1><ul id="items"></ul><p id="total">Total: $0</p>
+<button id="checkout" type="button">Checkout</button>
+<script>
+const c=JSON.parse(localStorage.getItem('cart')||'[]');
+document.getElementById('items').innerHTML=c.map(x=>'<li>'+x+'</li>').join('')||'<li>Empty</li>';
+// D06: total never updates (always $0) with items present
+// D07: Checkout throws a JS error on click
+document.getElementById('checkout').addEventListener('click',()=>{ processOrder(); });
+</script>
+</main></body></html>

@@ -1,6 +1,8 @@
 """Deterministic assertions. Each returns (passed, detail); detail is the evidence shown to users."""
 
+import asyncio
 import json
+import re
 from urllib.parse import urlsplit
 
 from app.browser.base import BrowserSession
@@ -8,6 +10,56 @@ from app.schemas import TestStep
 from app.security.url_guard import normalize_url, same_site
 
 IGNORED_FAILED_PATHS = ("/favicon.ico",)
+
+
+# Text that only appears when a template or data binding is broken.
+BAD_TEXT_JS = r"""JSON.stringify((() => {
+  const skip = new Set(["SCRIPT","STYLE","NOSCRIPT","PRE","CODE","TEXTAREA","TEMPLATE"]);
+  const rules = [
+    [/\bundefined\b/, "undefined"], [/\bNaN\b/, "NaN"], [/\[object \w+\]/, "[object ...]"],
+    [/\{\{[^}]{0,60}\}\}|\{%[^%]{0,60}%\}/, "unrendered template"], [/Invalid Date/, "Invalid Date"],
+    [/\blorem ipsum\b/i, "placeholder text"],
+  ];
+  const nullish = /(^|[\s,:(])null([\s,.!?)]|$)/;
+  const hits = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n && hits.length < 5; n = walker.nextNode()) {
+    const el = n.parentElement, t = n.textContent.trim();
+    if (!el || !t || skip.has(el.tagName) || el.closest("pre,code,textarea,script,style")) continue;
+    const st = getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden" || el.closest("[hidden]")) continue;
+    for (const [re, name] of rules) if (re.test(t)) { hits.push({kind: name, text: t.slice(0, 120)}); break; }
+    if (hits.length && hits[hits.length - 1].text === t.slice(0, 120)) continue;
+    if (t.length < 80 && nullish.test(t)) hits.push({kind: "null", text: t.slice(0, 120)});
+  }
+  return hits;
+})())"""
+
+# Cheap whole-page fingerprint: any visible or structural change moves one of these.
+STATE_JS = r"""JSON.stringify((() => {
+  const h = (str) => { let x = 5381; for (let i = 0; i < str.length; i++) x = ((x << 5) + x + str.charCodeAt(i)) | 0; return x; };
+  let store = "";
+  try { store = JSON.stringify([localStorage, sessionStorage]) + document.cookie; } catch (e) {}
+  const fields = Array.from(document.querySelectorAll("input,textarea,select")).map((e) => e.type + ":" + (e.checked ? "1" : "0") + e.value).join("|");
+  return {url: location.href, dom: h(document.documentElement.outerHTML), fields: h(fields), store: h(store),
+          text: (document.body ? document.body.innerText : "").slice(0, 30000)};
+})())"""
+
+SUCCESS_RE = re.compile(
+    r"\b(thank(s| you)|success(ful(ly)?)?|message (was )?sent|(has|have) been (sent|submitted|received|saved|created)|"
+    r"submitted|we('| wi)ll (be in touch|get back|contact)|account created|welcome( back)?)\b",
+    re.IGNORECASE,
+)
+
+
+async def capture_state(browser: BrowserSession) -> dict:
+    state = json.loads(await browser.evaluate(STATE_JS))
+    state["net"] = len(await browser.get_network_events())
+    return state
+
+
+def _lines(text: str) -> set[str]:
+    return {ln.strip() for ln in text.splitlines() if ln.strip()}
 
 
 def _js(value: str) -> str:
@@ -40,8 +92,43 @@ def failed_same_site(events: list[dict], base_url: str) -> list[dict]:
     ]
 
 
-async def check(step: TestStep, browser: BrowserSession, base_url: str) -> tuple[bool, str]:
+async def check(step: TestStep, browser: BrowserSession, base_url: str, state: dict | None = None) -> tuple[bool, str]:
+    """`state` is what the last `observe` step captured (the executor keeps one per test)."""
     a = step.action
+    if a == "assert_effect":
+        if not state:
+            return True, "no baseline recorded; nothing to compare"
+        await asyncio.sleep(0.5)  # let transitions, toasts and fetch callbacks land
+        now = await capture_state(browser)
+        changed = [
+            what
+            for key, what in (("url", "the URL"), ("dom", "the page structure"), ("fields", "form values"), ("store", "stored data"))
+            if now[key] != state[key]
+        ]
+        if now["text"] != state["text"]:
+            changed.append("the visible text")
+        if now["net"] > state["net"]:
+            changed.append(f"network traffic ({now['net'] - state['net']} new request(s))")
+        if changed:
+            return True, "Observable change: " + ", ".join(changed)
+        return False, "No observable effect: the URL, page content, form values, stored data and network traffic were all unchanged"
+
+    if a == "assert_no_success_feedback":
+        if not state:
+            return True, "no baseline recorded; nothing to compare"
+        await asyncio.sleep(0.5)
+        now = await capture_state(browser)
+        fresh = [ln for ln in _lines(now["text"]) - _lines(state["text"]) if SUCCESS_RE.search(ln)]
+        return not fresh, (f"Success message shown although the input should have been rejected: {fresh[0][:160]!r}" if fresh else "No success message appeared")
+
+    if a == "assert_no_bad_text":
+        hits = json.loads(await browser.evaluate(BAD_TEXT_JS))
+        detail = "; ".join(f"{h['kind']}: {h['text']!r}" for h in hits[:3])
+        return not hits, f"{len(hits)} broken text fragment(s) on the page" + (f": {detail}" if hits else "")
+
+    if a == "assert_text_absent":
+        found = await browser.evaluate(f"(document.body?.innerText || '').includes({_js(step.text)})")
+        return not found, f"Text {step.text!r} {'is still shown' if found else 'is not shown'} on the page"
     if a == "assert_url":
         current = await browser.get_current_url()
         ok = url_matches(current, step.match, step.value)  # type: ignore[arg-type]
@@ -102,7 +189,7 @@ async def check(step: TestStep, browser: BrowserSession, base_url: str) -> tuple
         )
         info = json.loads(raw)
         if not info["found"]:
-            return False, f"Field {step.selector} not found after submit"
+            return False, f"Form was submitted: field {step.selector} is no longer on the page (now at {await browser.get_current_url()})"
         if step.value is not None and info["value"] != step.value:
             # The page reloaded: the form was accepted and the field we checked is a fresh one.
             return False, f"Form was submitted with {step.value!r}; the input was not rejected"

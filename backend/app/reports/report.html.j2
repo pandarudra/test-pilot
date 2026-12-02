@@ -21,6 +21,7 @@
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { font: 12px ui-monospace, Menlo, monospace; text-transform: uppercase; color: var(--muted); }
   .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--soft); }
+  .needs_review { background: #ece4ff; }
   .passed { background: var(--pass); } .failed { background: var(--fail); } .error, .skipped { background: var(--err); }
   .critical, .high { background: var(--fail); } .medium { background: var(--err); } .low { background: var(--soft); }
   .bug { border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin: 16px 0; break-inside: avoid; }
@@ -49,6 +50,7 @@
       <div class="stat"><b>{{ run.passed }}</b>passed</div>
       <div class="stat"><b>{{ run.failed }}</b>failed</div>
       <div class="stat"><b>{{ run.errored }}</b>automation errors</div>
+      <div class="stat"><b>{{ questions|length }}</b>questions for you</div>
       <div class="stat"><b>{{ success_rate }}</b>success rate</div>
       <div class="stat"><b>{{ bugs|length }}</b>bugs</div>
     </div>
@@ -58,6 +60,7 @@
   <p>
     {{ run.passed }} of {{ run.total }} tests passed.
     {% if bugs %}{{ bugs|length }} distinct issue(s) were found{% if by_severity %} ({% for s, n in by_severity.items() %}{{ n }} {{ s }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.{% else %}No bugs were found in this run.{% endif %}
+    {% if questions %}{{ questions|length }} item(s) could not be judged automatically and need your answer (see &ldquo;Questions for you&rdquo; below); they are not counted as bugs.{% endif %}
     {% if run.errored %}{{ run.errored }} test(s) could not be completed because of automation or environment problems; they are listed separately and are not counted as bugs.{% endif %}
   </p>
   {% if by_category %}
@@ -88,6 +91,24 @@
     </div>
     {% endif %}
     {% if images.get(bug.screenshot_path) %}<img src="{{ images[bug.screenshot_path] }}" alt="Screenshot at failure">{% endif %}
+  </div>
+  {% else %}
+  <p class="muted">None.</p>
+  {% endfor %}
+
+  <h2>Questions for you</h2>
+  <p class="muted">TestPilot saw behavior it cannot call a defect on its own, for example a button that changes nothing on the page. For each item, tell us what it <em>should</em> do (it then becomes a bug) or mark it as intended.</p>
+  {% for q in questions %}
+  <div class="bug">
+    <span class="pill needs_review">needs your answer</span> <span class="pill">{{ q.category }}</span>
+    <span class="muted">· {{ q.test_key or '' }} · seen {{ q.occurrences }}×</span>
+    <h3 style="margin-top:8px">{{ q.title }}</h3>
+    <div class="muted">{{ q.affected_url }}</div>
+    <p>{{ q.description }}</p>
+    {% if q.proposal %}<p><strong>Proposed behavior (to confirm):</strong> {{ q.proposal }}</p>{% endif %}
+    {% if q.expected_behavior %}<p><strong>Your answer:</strong> {{ q.expected_behavior }}</p>{% endif %}
+    {% if q.ai_analysis and q.ai_analysis.summary %}<div class="ai"><div class="eyebrow">AI suggestion</div><p>{{ q.ai_analysis.summary }}</p></div>{% endif %}
+    {% if images.get(q.screenshot_path) %}<img src="{{ images[q.screenshot_path] }}" alt="Screenshot after the action">{% endif %}
   </div>
   {% else %}
   <p class="muted">None.</p>

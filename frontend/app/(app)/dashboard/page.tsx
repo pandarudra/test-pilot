@@ -37,7 +37,7 @@ export default function DashboardPage() {
               <Stat onDark label="Success rate" value={pct(data.success_rate)} note="Passed out of passed + failed" />
               <Stat onDark label="Tests passed" value={data.passed} />
               <Stat onDark label="Tests failed" value={data.failed} note={data.errored ? `Plus ${data.errored} automation errors, not counted as bugs` : undefined} />
-              <Stat onDark label="Open bugs" value={data.open_bugs} />
+              <Stat onDark label="Open bugs" value={data.open_bugs} note={data.needs_review ? `Plus ${data.needs_review} question(s) waiting for your answer` : undefined} />
             </div>
           </HorizonPanel>
 

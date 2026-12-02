@@ -83,7 +83,8 @@ async def test_full_qa_flow_finds_planted_defects(client, fixture_site):
     run = (await client.get(f"/api/runs/{run['id']}")).json()
     run["executions"] = (await client.get(f"/api/runs/{run['id']}/executions", params={"limit": 100})).json()["items"]
     assert run["passed"] > 0 and run["failed"] > 0
-    assert run["passed"] + run["failed"] + run["errored"] == run["total"]
+    assert run["passed"] + run["failed"] + run["errored"] + run["needs_review"] == run["total"]
+    assert run["needs_review"] == 0, "every fixture button visibly does something: no false 'what should it do?' questions"
 
     by_title = {e["test_title"]: e for e in run["executions"]}
     about_health = next(e for t, e in by_title.items() if t.startswith("Page loads cleanly: About"))
@@ -149,7 +150,7 @@ async def test_run_can_be_cancelled(client, fixture_site):
     assert r.status_code == 200
     final = await wait_for(client, f"/api/runs/{run['id']}")
     assert final["status"] == "cancelled"
-    assert final["passed"] + final["failed"] + final["errored"] < final["total"]
+    assert final["passed"] + final["failed"] + final["errored"] + final["needs_review"] < final["total"]
 
 
 async def test_private_target_rejected_when_not_allowed(client, monkeypatch):

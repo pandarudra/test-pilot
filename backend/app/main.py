@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import logging
 from contextlib import asynccontextmanager
@@ -6,7 +7,8 @@ from email.utils import formatdate, parsedate_to_datetime
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 from app import jobs
 from app.api import bugs, meta, projects, runs
@@ -15,6 +17,7 @@ from app.config import settings
 from app.models import Exploration, TestRun
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -41,6 +44,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+_NETWORK_DOWN = {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED, errno.ETIMEDOUT, errno.ECONNRESET}
+
+
+@app.exception_handler(OSError)
+@app.exception_handler(DBAPIError)
+async def database_unreachable(_: Request, exc: Exception) -> JSONResponse:
+    """A database we cannot reach is an outage to explain, not a 500 with a traceback."""
+    cause = exc.orig if isinstance(exc, DBAPIError) else exc
+    code = getattr(cause, "errno", None)
+    if isinstance(exc, DBAPIError) or code in _NETWORK_DOWN:
+        log.warning("database unavailable: %s", exc)
+        hint = ""
+        if code == errno.ENETUNREACH:
+            hint = (" This computer has no route to the database host. Supabase's direct host (db.<project>.supabase.co) is"
+                    " IPv6-only: use the Session pooler connection string (IPv4) in DATABASE_URL, or a network with IPv6.")
+        return JSONResponse({"detail": f"Cannot reach the database.{hint}"}, status_code=503)
+    raise exc
+
+
 for r in (meta.public, meta.router, projects.router, runs.router, bugs.router):
     app.include_router(r)
 

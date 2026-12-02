@@ -4,7 +4,7 @@ import { Check, EyeOff, RotateCcw } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { api, type Bug, evidence, type Settings } from "@/lib/api";
-import { setBugStatus } from "@/lib/actions";
+import { answerBug, setBugStatus } from "@/lib/actions";
 import { useQueries, useQuery, useUI } from "@/lib/store";
 import { Badge, Button, Caption, ErrorState, Loading, PageHeader, Pre, SectionTitle, Stage, TextLink, Window, when } from "@/components/ui";
 
@@ -34,7 +34,9 @@ export default function BugDetail() {
   return (
     <>
       <PageHeader compact kicker={<TextLink href={`/projects/${bug.project_id}/bugs`}>Project bugs</TextLink>} title={bug.title}>
-        {bug.status === "open" ? (
+        {bug.status === "needs_review" ? (
+          <Button variant="ghost" onClick={() => setBugStatus(bug, "ignored")}><Check className="size-4" strokeWidth={1.8} aria-hidden />Works as intended</Button>
+        ) : bug.status === "open" ? (
           <>
             <Button onClick={() => setBugStatus(bug, "resolved")}><Check className="size-4" strokeWidth={1.8} aria-hidden />Mark resolved</Button>
             <Button variant="ghost" onClick={() => setBugStatus(bug, "ignored")}><EyeOff className="size-4" strokeWidth={1.8} aria-hidden />Ignore</Button>
@@ -56,8 +58,15 @@ export default function BugDetail() {
 
       <div className="grid gap-x-12 gap-y-14 lg:grid-cols-[minmax(0,1fr)_400px]">
         <div className="space-y-12">
+          {bug.status === "needs_review" && <AnswerPanel bug={bug} />}
+          {bug.status !== "needs_review" && bug.expected_behavior && (
+            <section>
+              <SectionTitle label="Your answer">What it should do</SectionTitle>
+              <p className="text-[15px] leading-[1.5]">{bug.expected_behavior}</p>
+            </section>
+          )}
           <section>
-            <SectionTitle label="Finding">What failed</SectionTitle>
+            <SectionTitle label="Finding">{bug.status === "needs_review" ? "What TestPilot saw" : "What failed"}</SectionTitle>
             <p className="text-[17px] leading-[1.45] font-[300] tracking-[-0.02em]">{bug.description}</p>
             {bug.failed_step && <p className="mt-3 text-[14px]"><span className="font-[540]">Check:</span> {bug.failed_step}</p>}
             <a href={bug.affected_url} target="_blank" rel="noreferrer" className="mt-2 block text-[14px] break-all underline decoration-hairline underline-offset-4 hover:decoration-ink">
@@ -140,5 +149,44 @@ function AiList({ title, items }: { title: string; items?: string[] }) {
       <h3 className="caption mb-2 text-[#8c8c89]">{title}</h3>
       <ul className="mt-1.5 list-disc space-y-1 pl-5">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
     </div>
+  );
+}
+
+/** A needs-review item is a question, not a verdict: the engine cannot tell whether the site is wrong. */
+function AnswerPanel({ bug }: { bug: Bug }) {
+  const [text, setText] = useState(bug.expected_behavior ?? "");
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    setSaving(true);
+    await answerBug(bug, text);
+    setSaving(false);
+  }
+  return (
+    <section className="rounded-xl bg-block-lilac p-6 sm:p-8">
+      <p className="caption mb-3">Needs your answer</p>
+      <h2 className="text-[20px] leading-[1.25] font-[540] tracking-[-0.02em]">What should this do?</h2>
+      {bug.proposal && (
+        <p className="mt-3 text-[15px] leading-[1.5]">
+          <span className="font-[540]">Proposed behavior:</span> {bug.proposal}
+        </p>
+      )}
+      <label className="mt-5 block text-[13px] font-[540]" htmlFor="expected">
+        Describe the behavior you expect (or edit the proposal)
+      </label>
+      <textarea
+        id="expected"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={3}
+        maxLength={2000}
+        placeholder={bug.proposal ?? "e.g. Add the item to the cart and show a confirmation"}
+        className="mt-2 w-full rounded-lg bg-canvas p-3 text-[14px] ring-1 ring-hairline ring-inset focus:ring-ink focus:outline-none"
+      />
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button onClick={save} disabled={saving || !text.trim()}>{saving ? "Saving…" : "Save: this is a bug"}</Button>
+        <Button variant="secondary" onClick={() => setText(bug.proposal ?? "")} disabled={!bug.proposal}>Use the proposal</Button>
+      </div>
+      <p className="quiet mt-3">Saving turns it into an open bug with your description. If it is meant to behave this way, use &ldquo;Works as intended&rdquo; above.</p>
+    </section>
   );
 }

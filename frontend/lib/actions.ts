@@ -113,3 +113,16 @@ export async function deleteProject(project: Project) {
   if (ok) q.invalidate("/api/dashboard", "/api/runs", "/api/bugs", `/api/projects/${project.id}`);
   return Boolean(ok);
 }
+
+/** Answer "what should this do?" on a needs-review item. A stated expectation makes it a real (open) bug. */
+export async function answerBug(bug: Bug, expected_behavior: string) {
+  const q = useQueries.getState();
+  try {
+    const saved = await api<Bug>(`/api/bugs/${bug.id}`, { method: "PATCH", json: { expected_behavior } });
+    q.setData<Bug>(`/api/bugs/${bug.id}`, () => saved);
+    q.invalidate("/api/dashboard", "/api/projects", "/api/bugs?");
+    useUI.getState().toast(saved.status === "open" ? "Saved. This is now an open bug." : "Saved.");
+  } catch (e) {
+    useUI.getState().toast(`Could not save: ${(e as Error).message}`);
+  }
+}

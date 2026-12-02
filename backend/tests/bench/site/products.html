@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Products</title></head><body><header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/products.html">Products</a> <a href="/cart.html">Cart</a> <a href="/login.html">Login</a> <a href="/contact.html">Contact</a> <a href="/faq.html">FAQ</a> <a href="/clean.html">Feedback</a></nav></header><main>
+<h1>Products</h1>
+<ul id="list"></ul>
+<button id="add1" type="button" onclick="add(1)">Add Widget</button>
+<button id="add2" type="button" onclick="add(2)">Add Gadget</button>
+<p id="msg" aria-live="polite"></p>
+<script>
+// D04: Add Gadget silently fails (wrong behavior, no error, cart not updated); Add Widget works
+function add(id){
+  if(id===1){ localStorage.setItem('cart', JSON.stringify([...(JSON.parse(localStorage.getItem('cart')||'[]')), 'Widget'])); document.getElementById('msg').textContent='Added Widget to cart'; }
+}
+</script>
+<!-- D05: filter select has no effect / no label (a11y) -->
+<select id="sort"><option>Price</option><option>Name</option></select>
+</main></body></html>

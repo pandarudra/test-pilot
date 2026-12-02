@@ -36,6 +36,8 @@ class BugDraft:
     affected_url: str
     failed_step: str
     reproduction_steps: list[str] = field(default_factory=list)
+    status: BugStatus = BugStatus.open  # needs_review = a question for the owner, not a proven defect
+    proposal: str | None = None
 
 
 def _path(url: str) -> str:
@@ -48,10 +50,99 @@ def _strip_volatile(text: str) -> str:
     return re.sub(r":\d+:\d+|0x[0-9a-f]+|\b\d{4,}\b", "", text)[:300]
 
 
+# What a control with this label is normally expected to do. A proposal for the owner to confirm, never a verdict.
+_PROPOSALS = (
+    (("add to cart", "add to basket", "buy", "add "), "Add the item to the cart, then show a confirmation or update the cart count."),
+    (("subscribe", "newsletter", "notify"), "Take the email address and show a confirmation (or an error for a bad address)."),
+    (("checkout", "pay", "place order", "order"), "Go to the next checkout step, or explain why the order cannot continue."),
+    (("search", "find"), "Show results for what was typed."),
+    (("save", "update", "apply", "confirm"), "Store the change and confirm it, or show a validation error."),
+    (("send", "submit", "contact", "message"), "Send the form and confirm it, or show what is missing."),
+    (("download", "export"), "Start a file download."),
+    (("share", "copy"), "Copy or share the link and say so."),
+    (("menu", "toggle", "expand", "show", "more", "details", "filter", "sort", "close", "open"), "Reveal, hide or reorder content on the page."),
+    (("log in", "login", "sign in", "sign up", "register"), "Authenticate or create the account, then move into the signed-in area."),
+)
+
+
+def propose_behavior(label: str) -> str:
+    low = f" {label.lower()} "
+    for words, text in _PROPOSALS:
+        if any(w in low for w in words):
+            return text
+    return "Do something the visitor can see: change the page, open something, or confirm the action."
+
+
+def _label(test: TestCase) -> str:
+    quoted = re.search(r"'(.+?)'", test.title)
+    if quoted:
+        return quoted.group(1)
+    click = next((s for s in test.steps if s["action"] == "click"), None)
+    return (click or {}).get("description", "").removeprefix("Click ").strip("' ") or "this control"
+
+
+def _start_page(test: TestCase) -> str:
+    return _path(test.start_url)
+
+
 def classify(step: dict, detail: str, test: TestCase, url: str, console: list[str], network: list[dict]) -> BugDraft:
     a = step["action"]
     page = _path(url)
     common = {"affected_url": url, "failed_step": f"{step['action']}: {step.get('description') or ''}".strip(": ")}
+
+    if a == "assert_effect":
+        label = _label(test) if test.category == TestCategory.button else test.title.split(": ", 1)[-1]
+        click = next((s for s in test.steps if s["action"] == "click"), {})
+        what = f"'{label}'"
+        return BugDraft(
+            title=f"{what} has no visible effect on {_start_page(test)}: what should it do?",
+            category=BugCategory.functional,
+            severity=Priority.low,
+            signature=f"noeffect:{_start_page(test)}:{click.get('selector') or label}",
+            description=(
+                f"{detail}. TestPilot cannot tell whether this is intentional (for example analytics only) or a defect. "
+                "Mark it 'Works as intended', or describe what it should do and it becomes a bug."
+            ),
+            status=BugStatus.needs_review,
+            proposal=propose_behavior(label),
+            **common,
+        )
+    if step.get("soft"):
+        shown = step.get("text") or step.get("selector") or step.get("value") or a
+        why = (step.get("description") or "").removeprefix("AI flagged: ")
+        return BugDraft(
+            title=(f"Is this right? \"{str(step['text'])[:80]}\" ({test.title.removeprefix('Journey: ')[:80]})" if step.get("text")
+                   else f"Is this right? {test.title[:200]}"),
+            category=BugCategory.functional,
+            severity=Priority.low,
+            signature=f"soft:{_start_page(test)}:{a}:{shown}",
+            description=f"{detail}. The AI suspected a problem: {why or 'an expectation it proposed was not met'}. "
+            "It is a guess, so confirm whether the site is wrong or the AI was.",
+            status=BugStatus.needs_review,
+            proposal=None,
+            **common,
+        )
+    if a == "assert_no_bad_text":
+        shown = detail.split(": ", 1)[-1][:160]
+        return BugDraft(
+            title=f"Broken text on {page}: {shown}",
+            category=BugCategory.ui,
+            severity=Priority.medium,
+            signature=f"badtext:{page}:{_strip_volatile(shown)[:80]}",
+            description=detail,
+            **common,
+        )
+    if a == "assert_no_success_feedback" or (
+        a == "assert_field_invalid" and detail.startswith("Form was submitted")
+    ):
+        return BugDraft(
+            title=f"Form on {_start_page(test)} accepts input it should reject",
+            category=BugCategory.validation,
+            severity=Priority.high,
+            signature=f"submit-accepted:{_start_page(test)}",
+            description=detail,
+            **common,
+        )
 
     if a == "assert_http_ok":
         status = re.search(r"status (\d{3})", detail)
@@ -90,11 +181,11 @@ def classify(step: dict, detail: str, test: TestCase, url: str, console: list[st
     if a == "assert_no_horizontal_overflow":
         width = next((s.get("width") for s in test.steps if s["action"] == "set_viewport"), "?")
         return BugDraft(
-            title=f"Horizontal overflow at {width}px on {page}",
+            title=f"Horizontal overflow on {page} on small screens",
             category=BugCategory.ui,
             severity=Priority.medium,
-            signature=f"overflow:{page}:{width}",
-            description=detail,
+            signature=f"overflow:{page}",  # one defect, whichever viewport width exposed it
+            description=f"At {width}px wide: {detail}",
             **common,
         )
     if a in ("assert_field_invalid", "assert_max_length"):
@@ -117,10 +208,10 @@ def classify(step: dict, detail: str, test: TestCase, url: str, console: list[st
         )
     if a == "assert_url" and test.category in (TestCategory.form, TestCategory.input_validation):
         return BugDraft(
-            title=f"Form accepted input it should reject: {test.title}",
+            title=f"Form on {_start_page(test)} accepts input it should reject",
             category=BugCategory.validation,
             severity=Priority.high,
-            signature=f"validation:{page}:{test.title}",
+            signature=f"submit-accepted:{_start_page(test)}",
             description=detail,
             **common,
         )
@@ -160,14 +251,15 @@ def fingerprint(signature: str) -> str:
 
 
 async def record_bug(
-    db: AsyncSession, project_id: int, run_id: int, execution: TestExecution, test: TestCase
+    db: AsyncSession, project_id: int, run_id: int, execution: TestExecution, test: TestCase, index: int | None = None
 ) -> tuple[Bug, bool]:
-    """Create or update the bug for a failed execution. Returns (bug, is_new_or_reopened)."""
-    step_result = execution.step_results[execution.failed_step]
-    step = test.steps[execution.failed_step]
+    """Create or update the bug (or question) for one step of an execution. Returns (bug, is_new_or_reopened)."""
+    index = execution.failed_step if index is None else index
+    step_result = execution.step_results[index]
+    step = test.steps[index]
     draft = classify(step, step_result["detail"], test, execution.final_url or test.start_url,
                      execution.console_errors, execution.network_failures)
-    if test.priority == Priority.critical:
+    if test.priority == Priority.critical and draft.status == BugStatus.open:
         draft.severity = Priority.critical
     fp = fingerprint(draft.signature)
     now = datetime.now(UTC)
@@ -177,7 +269,7 @@ async def record_bug(
         "console_logs": execution.console_errors[:20],
         "network_logs": execution.network_failures[:20],
         "screenshot_path": execution.screenshot_path,
-        "reproduction_steps": reproduction(test, execution.failed_step, step_result["detail"]),
+        "reproduction_steps": reproduction(test, index, step_result["detail"]),
         "last_seen": now,
     }
     bug = await db.scalar(select(Bug).where(Bug.project_id == project_id, Bug.fingerprint == fp))
@@ -200,6 +292,8 @@ async def record_bug(
         severity=draft.severity,
         affected_url=draft.affected_url,
         failed_step=draft.failed_step,
+        status=draft.status,
+        proposal=draft.proposal,
         first_seen=now,
         **evidence,
     )

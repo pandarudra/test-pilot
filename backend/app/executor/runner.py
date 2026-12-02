@@ -7,16 +7,24 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
-from app.ai.analysis import analyze_bug
+from app.ai.analysis import analyze_bug, propose_behavior
 from app.ai.llm import LLMError
 from app.browser import open_session
 from app.browser.base import BrowserError, BrowserSession, Capability
 from app.bugs.detector import record_bug
 from app.config import settings
 from app.db import SessionLocal
-from app.executor.assertions import check, failed_same_site
+from app.executor.assertions import capture_state, check, failed_same_site
 from app.jobs import JobContext
-from app.models import Bug, ExecutionStatus, Project, TestCase, TestExecution, TestRun
+from app.models import (
+    Bug,
+    BugStatus,
+    ExecutionStatus,
+    Project,
+    TestCase,
+    TestExecution,
+    TestRun,
+)
 from app.schemas import TestStep
 from app.security.url_guard import UnsafeURLError, check_url, same_site
 from app.storage import new_path
@@ -35,6 +43,8 @@ class ExecutionResult:
     final_url: str = ""
     console_errors: list[str] = field(default_factory=list)
     network_failures: list[dict] = field(default_factory=list)
+    review_step: int | None = None
+    review_steps: list[int] = field(default_factory=list)
     screenshot_path: str | None = None
     duration_ms: int = 0
 
@@ -50,6 +60,16 @@ async def settle(browser: BrowserSession, timeout: float = 10) -> None:
         except BrowserError:
             pass  # document swapped mid-check; try again
         await asyncio.sleep(0.25)
+
+
+async def fresh_state(browser: BrowserSession, url: str) -> None:
+    """Empty local/session storage, then reload, so a multi-step flow does not inherit another test's state."""
+    try:
+        await browser.evaluate("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return 1; })()")
+        await browser.navigate(url)
+        await settle(browser)
+    except BrowserError:
+        pass  # storage can be blocked on some origins; the flow still runs
 
 
 async def guard_location(browser: BrowserSession, base_url: str) -> None:
@@ -103,24 +123,40 @@ async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, e
         await browser.clear_observations()
         await browser.navigate(test.start_url)
         await settle(browser)
+        if test.source == "journey":
+            await fresh_state(browser, test.start_url)  # a recorded flow starts from an empty cart, not the last test's
         await guard_location(browser, base_url)
+        baseline: dict | None = None
         for i, raw in enumerate(test.steps):
             step = TestStep.model_validate(raw)  # re-validate: rows may predate a schema change
             entry = {"index": i, "action": step.action, "description": step.description}
             try:
-                if step.is_assertion:
-                    passed, detail = await check(step, browser, base_url)
-                    entry |= {"status": "passed" if passed else "failed", "detail": detail}
+                if step.action == "observe":
+                    baseline = await capture_state(browser)
+                    entry |= {"status": "passed", "detail": "State recorded"}
+                elif step.is_assertion:
+                    passed, detail = await check(step, browser, base_url, baseline)
+                    # Outcomes the engine cannot call a defect on its own: ask the owner instead of filing a bug.
+                    undecidable = step.action == "assert_effect" or step.soft
+                    entry |= {"status": "passed" if passed else "review" if undecidable else "failed", "detail": detail}
                 else:
                     entry |= {"status": "passed", "detail": await run_action(step, browser, base_url)}
             except BrowserError as exc:
                 entry |= {"status": "error", "detail": str(exc)}
             result.step_results.append(entry)
+            if entry["status"] == "review":
+                result.review_steps.append(i)
+                if result.review_step is None:
+                    result.review_step, result.error_message = i, entry["detail"]
+                continue  # keep going: later steps may still prove a real defect
             if entry["status"] != "passed":
                 result.failed_step = i
                 result.status = ExecutionStatus.failed if entry["status"] == "failed" else ExecutionStatus.error
                 result.error_message = entry["detail"]
                 break
+        if result.status == ExecutionStatus.passed and result.review_step is not None:
+            result.status = ExecutionStatus.review
+            result.failed_step = result.review_step
     except BrowserError as exc:
         result.status = ExecutionStatus.error
         result.error_message = f"Could not open {test.start_url}: {exc}"
@@ -164,7 +200,7 @@ async def run_tests(ctx: JobContext) -> None:
 
     caps = frozenset(Capability(c) for t in tests for c in t.required_capabilities)
     await ctx.update(total=len(tests))
-    counts = {"passed": 0, "failed": 0, "errored": 0}
+    counts = {"passed": 0, "failed": 0, "errored": 0, "needs_review": 0}
     new_bug_ids: list[int] = []
 
     async with open_session("execute", pin=target, extra=caps) as browser:
@@ -190,15 +226,26 @@ async def run_tests(ctx: JobContext) -> None:
                 )
                 db.add(execution)
                 tc = await db.get(TestCase, test.id)
-                tc.last_status = res.status
                 await db.flush()
+                questions = [await record_bug(db, project_id, ctx.job_id, execution, tc, i) for i in res.review_steps]
+                failed_bug = None
                 if res.status == ExecutionStatus.failed:
-                    bug, is_new = await record_bug(db, project_id, ctx.job_id, execution, tc)
-                    execution.bug_id = bug.id
-                    if is_new:
-                        new_bug_ids.append(bug.id)
+                    failed_bug = await record_bug(db, project_id, ctx.job_id, execution, tc)
+                    questions = [q for q in questions if q[0].id != failed_bug[0].id]
+                linked = failed_bug or (questions[0] if questions else None)
+                if linked:
+                    execution.bug_id = linked[0].id
+                new_bug_ids += [b.id for b, is_new in [*questions, *([failed_bug] if failed_bug else [])] if is_new]
+                if res.status == ExecutionStatus.review:
+                    # The owner already answered these questions: all "works as intended" passes; any stated expectation fails.
+                    states = [b.status for b, _ in questions]
+                    if all(st == BugStatus.ignored for st in states):
+                        res.status = execution.status = ExecutionStatus.passed
+                    elif BugStatus.open in states:
+                        res.status = execution.status = ExecutionStatus.failed
+                tc.last_status = res.status
                 await db.commit()
-            key = {"passed": "passed", "failed": "failed", "error": "errored"}.get(res.status)
+            key = {"passed": "passed", "failed": "failed", "error": "errored", "needs_review": "needs_review"}.get(res.status)
             if key:
                 counts[key] += 1
             verdict = res.status.upper() + (f" - {res.error_message[:200]}" if res.error_message else "")
@@ -227,7 +274,11 @@ async def analyze_new_bugs(ctx: JobContext, bug_ids: list[int]) -> None:
                     )
                 ) or ""
             try:
-                bug.ai_analysis = await analyze_bug(bug, expected)
+                if bug.status == BugStatus.needs_review:
+                    bug.ai_analysis = await propose_behavior(bug)
+                    bug.proposal = bug.ai_analysis.get("summary") or bug.proposal
+                else:
+                    bug.ai_analysis = await analyze_bug(bug, expected)
                 await db.commit()
             except LLMError as exc:
                 await ctx.log(f"AI analysis skipped: {exc}")

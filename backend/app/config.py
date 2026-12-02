@@ -51,6 +51,13 @@ class Settings:
     max_depth: int = int(os.getenv("CRAWL_MAX_DEPTH", "2"))
     max_concurrent_jobs: int = int(os.getenv("MAX_CONCURRENT_JOBS", "2"))
     job_timeout_seconds: float = float(os.getenv("JOB_TIMEOUT_SECONDS", "900"))
+    # Deeper exploration. Clicking buttons is as safe as the button tests; submitting forms sends sample data to the
+    # site, so it is off unless you point TestPilot at a staging site.
+    explore_probe_buttons: bool = _bool("EXPLORE_PROBE_BUTTONS", True)
+    explore_submit_forms: bool = _bool("EXPLORE_SUBMIT_FORMS", False)
+    journeys_per_exploration: int = int(os.getenv("JOURNEYS_PER_EXPLORATION", "3"))
+    # Recording is slow on free models (one call per step). Stop starting work after this long so the job survives.
+    journey_budget_seconds: float = float(os.getenv("JOURNEY_BUDGET_SECONDS", "420"))
 
     # LLM (any OpenAI-compatible endpoint: Gemini, NVIDIA build.nvidia.com, ...)
     llm_base_url: str = os.getenv("LLM_BASE_URL", "").rstrip("/")

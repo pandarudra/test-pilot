@@ -31,7 +31,11 @@ Allowed steps (anything else is rejected):
  {"action":"assert_max_length","selector":<input selector>,"value":"<int>"}
  {"action":"assert_http_ok"} {"action":"assert_no_console_errors"} {"action":"assert_no_failed_requests"}
  {"action":"assert_no_horizontal_overflow"} {"action":"assert_no_a11y_violations"}
+ {"action":"assert_text_absent","text":str}  {"action":"assert_no_bad_text"}
+ {"action":"observe"} (remember the page state)  {"action":"assert_effect"} (something visible changed since observe)
+ {"action":"assert_no_success_feedback"} (no "thank you / sent" text appeared since observe)
 Every step may include "description". Every test needs at least one assert_* step.
+Text you expect to see is a guess: the engine reports a miss as a question for the site owner, not as a bug.
 
 Rules:
 - Use ONLY selectors that appear in the inventory for the test's start_url page.
@@ -40,6 +44,9 @@ Rules:
   and important flows. Prioritise by user impact.
 - Never plan destructive actions (delete, logout, payments, account changes).
 - Assert only on things the inventory shows exist; do not guess success-message text."""
+
+
+GUESS_ACTIONS = {"assert_text_visible", "assert_text_absent", "assert_element", "assert_url", "assert_field_invalid", "assert_max_length"}
 
 
 def _page_brief(p: DiscoveredPage) -> dict:
@@ -84,7 +91,15 @@ def validate_ai_test(raw: dict, pages_by_url: dict[str, DiscoveredPage], base_ur
     if page is None:
         raise ValueError(f"start_url {test.start_url} is not a discovered page")
     allowed = page_selectors(page)
+    unfillable = {
+        f["selector"] for f in (*page.inputs, *(f for form in page.forms for f in form.get("fields", [])))
+        if f.get("type") in ("select", "checkbox", "radio", "file")
+    }
     for step in test.steps:
+        if step.action in GUESS_ACTIONS:
+            step.soft = True  # the model guessed this expectation: a miss is a question, not a bug
+        if step.action == "fill" and step.selector in unfillable:
+            raise ValueError(f"{step.selector!r} is a dropdown, checkbox or file field: it cannot be filled with text")
         if step.selector is not None and step.selector not in allowed:
             raise ValueError(f"selector {step.selector!r} not in inventory for {page.url}")
         if step.url is not None and not same_site(step.url, base_url):

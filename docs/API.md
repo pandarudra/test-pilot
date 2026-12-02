@@ -31,8 +31,8 @@ A run no longer embeds its results: `GET /api/runs/{id}` returns the run only, a
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/health` | `{"status": "running..."}` |
-| GET | `/api/dashboard` | `DashboardStats`: totals, passed/failed/errored, open bugs, success rate, bugs by severity, recent activity |
-| GET | `/api/settings` | `SettingsOut`: LLM configured (never the key), engines + capabilities, limits, DB kind |
+| GET | `/api/dashboard` | `DashboardStats`: totals, passed/failed/errored/needs_review, open bugs, success rate, bugs by severity, recent activity |
+| GET | `/api/settings` | `SettingsOut`: LLM configured (never the key) and whether the model is still served by the endpoint, engines + capabilities, limits, DB kind |
 
 ## Projects
 | Method | Path | Body | Returns |
@@ -97,7 +97,7 @@ A run no longer embeds its results: `GET /api/runs/{id}` returns the run only, a
 |---|---|---|---|
 | GET | `/api/bugs?project_id=&severity=&category=&status=&search=&limit=25&offset=0` | | `Page<BugOut> {items, total, limit, offset}` |
 | GET | `/api/bugs/{id}` | | `BugOut` |
-| PATCH | `/api/bugs/{id}` | `{status: open\|resolved\|ignored}` | `BugOut` |
+| PATCH | `/api/bugs/{id}` | `{status?: open\|resolved\|ignored\|needs_review, expected_behavior?: str}` (at least one). Answering a `needs_review` item with `expected_behavior` turns it into an open bug; `ignored` means "works as intended" | `BugOut` |
 | POST | `/api/bugs/{id}/analyze` | | `BugOut` with fresh `ai_analysis` · 503 if no LLM |
 
 ## Evidence

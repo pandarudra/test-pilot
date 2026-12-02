@@ -68,6 +68,22 @@ Legend: ✅ Completed · 🟡 Partially completed · ❌ Not implemented · ⛔ 
 | Traces / video evidence | ❌ | roadmap |
 | Deployment configuration | ❌ | documented only |
 
+## Added 2026-12-02 (QA-efficiency work; see [EFFICIENCY_REPORT.md](EFFICIENCY_REPORT.md))
+
+Measured on the held-out benchmark in `backend/tests/bench` (14 planted defects + a clean control page): recall went from 9/14 to 13/14 without AI and with 0 false alarms and 0 duplicate reports; see the report for the AI-journey result.
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| AI client: every transport failure becomes `LLMError`, one retry on timeout/5xx, retired-model hint, Settings shows whether the configured model is still served | ✅ | unit tests (timeout, 410); live: the old `.env` model really is retired |
+| Broken-text check (`undefined`, `NaN`, `[object Object]`, `{{ }}`, placeholder) on every page and after every action | ✅ | benchmark D09 |
+| Needs-review tier: a control with no observable effect is a question ("what should it do?") with a proposed behavior, never a bug; owner answers or marks "works as intended"; shown in UI, report and dashboard | ✅ | benchmark D02, D04; control page produces none; unit tests; UI type-checked, not exercised in a browser |
+| Form outcome oracle: empty or invalid submit must not show "thank you / sent" | ✅ | benchmark D08, D10 |
+| One root cause = one bug (overflow across viewports, form accepting input across tests) | ✅ | benchmark: 0 duplicates; unit test |
+| Deeper discovery: safe button clicks, optional form submission (`EXPLORE_SUBMIT_FORMS`), error pages no longer merged | ✅ | benchmark finds `/account.html` behind the login form |
+| AI-recorded journeys replayed as deterministic tests; AI may only flag text literally on the page, as a question | 🟡 | recorder works live (cart journey recorded with an anomaly); slow on free models, so time-boxed (`JOURNEY_BUDGET_SECONDS`) |
+| Self-scoring benchmark (`tests/bench`) | ✅ | `drive.py rules\|ai`, `manifest.py` |
+| Dropdowns/checkboxes in journeys, authenticated areas, SPA route detection | ❌ | not built |
+
 ## What you need to do
 
 1. Put your LLM settings in `backend/.env` (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); examples are in `.env.example`. Then use "Add AI-planned tests" on a project.

@@ -20,6 +20,7 @@ export function RunsTable({ runs, reports = false, showProject = false }: { runs
           <td className="tabular-nums">
             <span className="font-[480]">{r.passed}</span>/{r.total} passed
             {r.failed > 0 && <span className="font-[540]">, {r.failed} failed</span>}
+            {r.needs_review > 0 && <span className="font-[320]">, {r.needs_review} to answer</span>}
             {r.errored > 0 && <span className="font-[320]">, {r.errored} errors</span>}
           </td>
           <td className="font-[320]">{when(r.started_at ?? r.created_at)}</td>

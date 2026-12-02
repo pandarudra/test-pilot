@@ -176,6 +176,7 @@ const tone: Record<string, string> = {
   critical: "bg-ink text-canvas",
   high: "bg-block-coral",
   medium: "bg-block-cream",
+  needs_review: "bg-block-lilac",
   running: "bg-block-lilac",
   queued: "bg-block-lilac",
   ai: "bg-block-lilac",

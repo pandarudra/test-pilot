@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.browser import open_session
 from app.config import settings
-from app.models import Bug, Project, TestRun
+from app.models import Bug, BugStatus, Project, TestRun
 from app.storage import new_path
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=select_autoescape(["j2", "html"]))
@@ -32,13 +32,16 @@ async def render_html(db: AsyncSession, run_id: int) -> str:
     bugs = list(await db.scalars(select(Bug).where(Bug.id.in_(bug_ids)))) if bug_ids else []
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     bugs.sort(key=lambda b: order[b.severity])
-    images = {b.screenshot_path: _data_uri(b.screenshot_path) for b in bugs[:MAX_IMAGES] if b.screenshot_path}
+    questions = [b for b in bugs if b.status == BugStatus.needs_review]
+    bugs = [b for b in bugs if b.status not in (BugStatus.needs_review, BugStatus.ignored)]
+    images = {b.screenshot_path: _data_uri(b.screenshot_path) for b in (bugs + questions)[:MAX_IMAGES] if b.screenshot_path}
     done = run.passed + run.failed
     return _env.get_template("report.html.j2").render(
         project=project,
         run=run,
         executions=run.executions,
         bugs=bugs,
+        questions=questions,
         images=images,
         success_rate=f"{run.passed / done:.0%}" if done else "n/a",
         by_severity=dict(Counter(b.severity.value for b in bugs)),

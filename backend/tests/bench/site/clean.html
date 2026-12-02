@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Feedback</title></head><body>
+<header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/products.html">Products</a> <a href="/cart.html">Cart</a> <a href="/login.html">Login</a> <a href="/contact.html">Contact</a> <a href="/faq.html">FAQ</a> <a href="/clean.html">Feedback</a></nav></header><main>
+<h1>Feedback</h1>
+<!-- CONTROL page: everything here works. Any bug or question reported for it is a false alarm. -->
+<button id="more" type="button" aria-expanded="false" onclick="const d=document.getElementById('extra');d.hidden=!d.hidden;this.setAttribute('aria-expanded',String(!d.hidden))">Show details</button>
+<p id="extra" hidden>Here are the details.</p>
+<form id="ff" action="/clean.html" method="get">
+ <label for="fe">Email</label> <input id="fe" name="email" type="email" required>
+ <label for="fm">Comment</label> <input id="fm" name="comment" required maxlength="40">
+ <button type="submit">Send feedback</button>
+</form>
+</main></body></html>

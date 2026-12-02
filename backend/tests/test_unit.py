@@ -212,3 +212,153 @@ async def test_llm_not_configured_is_an_explicit_error():
 
     with pytest.raises(LLMError, match="not configured"):
         await chat_json("s", "u")
+
+
+# ---------- needs-review tier, root-cause de-duplication, AI client resilience ----------
+
+def _tc(title, category, steps, start="http://e.com/p"):
+    return TestCase(key="TC-001", title=title, category=category, priority=Priority.medium, start_url=start, steps=steps)
+
+
+def test_silent_button_becomes_a_question_not_a_bug():
+    from app.models import BugStatus
+
+    tc = _tc("Button 'Add Gadget' is usable", TestCategory.button,
+             [{"action": "click", "selector": "#g"}, {"action": "assert_effect"}])
+    d = classify(tc.steps[1], "No observable effect: nothing changed", tc, "http://e.com/p", [], [])
+    assert d.status == BugStatus.needs_review and d.severity == Priority.low
+    assert "Add Gadget" in d.title and "what should it do" in d.title
+    assert "cart" in d.proposal.lower()  # a label-based proposal to confirm, never a verdict
+
+
+def test_one_root_cause_is_one_bug():
+    overflow = lambda w: _tc("o", TestCategory.responsive, [{"action": "set_viewport", "width": w, "height": 800}])
+    a = classify({"action": "assert_no_horizontal_overflow"}, "x", overflow(375), "http://e.com/faq", [], [])
+    b = classify({"action": "assert_no_horizontal_overflow"}, "x", overflow(768), "http://e.com/faq", [], [])
+    assert fingerprint(a.signature) == fingerprint(b.signature)
+
+    # A login form that accepts anything fails two tests; the second sees a page without the field.
+    t1 = _tc("Empty submission is blocked: login", TestCategory.form, [{"action": "assert_url"}], "http://e.com/login")
+    t2 = _tc("Invalid email is rejected: login", TestCategory.input_validation, [{"action": "assert_field_invalid"}], "http://e.com/login")
+    x = classify({"action": "assert_url"}, "URL is /account", t1, "http://e.com/account", [], [])
+    y = classify({"action": "assert_field_invalid"}, "Form was submitted: field #e is no longer on the page", t2,
+                 "http://e.com/account", [], [])
+    z = classify({"action": "assert_no_success_feedback"}, "Success message shown", t1, "http://e.com/login", [], [])
+    assert fingerprint(x.signature) == fingerprint(y.signature) == fingerprint(z.signature)
+
+
+def test_guessed_ai_expectations_are_questions():
+    from app.models import BugStatus
+
+    tc = _tc("Journey: cart", TestCategory.functional,
+             [{"action": "assert_text_absent", "text": "Total: $0", "soft": True, "description": "AI flagged: total is zero"}])
+    d = classify(tc.steps[0], "Text 'Total: $0' is still shown on the page", tc, "http://e.com/cart", [], [])
+    assert d.status == BugStatus.needs_review
+
+
+def test_success_feedback_pattern():
+    from app.executor.assertions import SUCCESS_RE
+
+    assert all(SUCCESS_RE.search(t) for t in ("Thanks! Message sent.", "Thank you", "Account created", "Your form has been submitted"))
+    assert not any(SUCCESS_RE.search(t) for t in ("Please fill out this field", "Email is invalid", "Name is required"))
+
+
+def test_bug_patch_needs_something():
+    from app.schemas import BugPatch
+
+    with pytest.raises(ValidationError):
+        BugPatch()
+    assert BugPatch(expected_behavior="Add the item").status is None
+
+
+def test_journey_steps_are_checked_against_the_page():
+    from app.explorer.journeys import check_step
+
+    inv = {"links": [{"selector": "a.cart", "text": "Cart"}, {"selector": "a.x", "text": "Delete account"}],
+           "buttons": [{"selector": "#add", "text": "Add Widget"}],
+           "inputs": [{"selector": "#q", "label": "Search"}],
+           "forms": [{"fields": [], "submit": {"selector": "#go", "text": "Send"}}]}
+    base = "http://e.com/"
+    assert check_step({"action": "click", "selector": "#add"}, inv, base).description == "Click 'Add Widget'"
+    for bad in (
+        {"action": "click", "selector": "#nope"},  # not on the page
+        {"action": "click", "selector": "a.x"},  # destructive
+        {"action": "click", "selector": "#go"},  # submits a form (off unless EXPLORE_SUBMIT_FORMS)
+        {"action": "navigate", "url": "http://evil.com/"},  # leaves the site
+        {"action": "evaluate", "script": "1"},  # not allowlisted
+    ):
+        with pytest.raises(ValueError):
+            check_step(bad, inv, base)
+
+
+def test_ai_guesses_are_soft():
+    raw = {"title": "t", "category": "functional", "start_url": "https://example.com/contact",
+           "steps": [{"action": "assert_text_visible", "text": "Thanks"}, {"action": "assert_no_console_errors"}]}
+    test, _ = validate_ai_test(raw, {"https://example.com/contact": _page()}, "https://example.com/")
+    assert [s.soft for s in test.steps] == [True, False]
+
+
+async def test_llm_failures_are_llm_errors(monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    from app.ai import llm
+
+    calls = {"n": 0}
+
+    def timeout(request):
+        calls["n"] += 1
+        raise httpx.ReadTimeout("slow", request=request)
+
+    monkeypatch.setattr(llm, "settings", replace(llm.settings, llm_base_url="https://llm.test/v1", llm_api_key="k", llm_model="m", llm_timeout=1))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(timeout), **kw))
+    with pytest.raises(llm.LLMError, match="did not answer"):
+        await llm.chat_json("s", "u")
+    assert calls["n"] == 2  # one retry
+
+    gone = lambda request: httpx.Response(410, json={"detail": "model has reached its end of life"})
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(gone), **kw))
+    with pytest.raises(llm.LLMError, match="retired"):
+        await llm.chat_json("s", "u")
+
+
+async def test_rate_limit_is_retried_then_succeeds(monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    from app.ai import llm
+
+    seen = {"n": 0}
+
+    def handler(request):
+        seen["n"] += 1
+        if seen["n"] < 3:
+            return httpx.Response(429, headers={"retry-after": "0"}, json={"title": "Too Many Requests"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr(llm, "settings", replace(llm.settings, llm_base_url="https://llm.test/v1", llm_api_key="k", llm_model="m"))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert await llm.chat_json("s", "u") == {"ok": True} and seen["n"] == 3
+
+
+def test_ai_cannot_type_into_a_dropdown():
+    page = _page(inputs=[{"selector": "#sort", "type": "select", "name": "sort", "label": "Sort"}])
+    raw = {"title": "t", "category": "functional", "start_url": "https://example.com/contact",
+           "steps": [{"action": "fill", "selector": "#sort", "value": "Price"}, {"action": "assert_no_console_errors"}]}
+    with pytest.raises(ValueError, match="dropdown"):
+        validate_ai_test(raw, {"https://example.com/contact": page}, "https://example.com/")
+
+
+async def test_unreachable_database_is_a_503_with_a_hint():
+    import errno
+
+    from app.main import database_unreachable
+
+    r = await database_unreachable(None, OSError(errno.ENETUNREACH, "Network is unreachable"))  # type: ignore[arg-type]
+    assert r.status_code == 503 and b"pooler" in r.body
+    with pytest.raises(OSError):
+        await database_unreachable(None, FileNotFoundError(errno.ENOENT, "missing"))  # type: ignore[arg-type]

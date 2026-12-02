@@ -4,9 +4,9 @@ export const API_URL = "/api/tp";
 // ---------- types (mirror backend/app/schemas.py) ----------
 
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type ExecStatus = "passed" | "failed" | "error" | "skipped";
+export type ExecStatus = "passed" | "failed" | "error" | "skipped" | "needs_review";
 export type Severity = "critical" | "high" | "medium" | "low";
-export type BugStatus = "open" | "resolved" | "ignored";
+export type BugStatus = "open" | "resolved" | "ignored" | "needs_review";
 
 export interface Project {
   /** Random UUID; the only project id that appears in URLs. */
@@ -45,6 +45,7 @@ export interface Run extends Job {
   passed: number;
   failed: number;
   errored: number;
+  needs_review: number;
   current_test: string;
   current_url: string;
   test_case_ids: number[] | null;
@@ -175,6 +176,10 @@ export interface Bug {
   network_logs: NetworkEvent[];
   screenshot_url: string | null;
   ai_analysis: AiAnalysis | null;
+  /** What the engine thinks a silent control should do: a proposal for the owner to confirm. */
+  proposal: string | null;
+  /** The owner's answer to "what should it do?". */
+  expected_behavior: string | null;
   occurrences: number;
   first_seen: string;
   last_seen: string;
@@ -197,6 +202,7 @@ export interface Dashboard {
   passed: number;
   failed: number;
   errored: number;
+  needs_review: number;
   open_bugs: number;
   success_rate: number | null;
   bugs_by_severity: Record<string, number>;
@@ -206,6 +212,8 @@ export interface Settings {
   llm_enabled: boolean;
   llm_model: string;
   llm_base_url: string;
+  llm_model_available: boolean | null;
+  llm_models: string[];
   browser_engine: string;
   engines: Record<string, { name: string; capabilities: string[]; verified: boolean; notes: string }>;
   allow_private_targets: boolean;

@@ -28,6 +28,14 @@ export default function SettingsPage() {
                 <dl className="space-y-3 text-[14px]">
                   <div><dt className="font-[540]">Model</dt><dd>{s.llm_model}</dd></div>
                   <div><dt className="font-[540]">Endpoint</dt><dd className="break-all">{s.llm_base_url}</dd></div>
+                  {s.llm_model_available === false && (
+                    <div>
+                      <dt className="font-[540]">This model is not available on the endpoint</dt>
+                      <dd>
+                        It was probably retired, so AI features will fail. Set <code>LLM_MODEL</code> to one of: {s.llm_models.slice(0, 12).join(", ")}.
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               ) : (
                 <Notice>

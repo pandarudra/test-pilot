@@ -45,7 +45,13 @@ async def get_bug(bug_id: int, db: DB, user: User):
 @router.patch("/{bug_id}", response_model=BugOut)
 async def patch_bug(bug_id: int, body: BugPatch, db: DB, user: User):
     bug = await owned(db, Bug, bug_id, user)
-    bug.status = body.status
+    if body.expected_behavior is not None:
+        bug.expected_behavior = body.expected_behavior.strip() or None
+        # Answering "what should it do?" confirms the owner expects behavior the site does not have: a real bug.
+        if body.status is None and bug.status == BugStatus.needs_review and bug.expected_behavior:
+            bug.status = BugStatus.open
+    if body.status is not None:
+        bug.status = body.status
     await db.commit()
     return bug
 

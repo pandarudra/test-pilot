@@ -115,6 +115,53 @@ def page_counts(inv: dict, obs: dict) -> dict[str, int]:
     }
 
 
+MAX_PROBES_PER_PAGE = 6
+
+
+async def probe_interactions(browser: BrowserSession, page_url: str, inv: dict, base_url: str, probed: set[str]) -> list[str]:
+    """Pages only reachable by acting (a button that navigates, a login form) are invisible to link crawling.
+    Click safe buttons, and with EXPLORE_SUBMIT_FORMS submit forms with sample data, and report where we land."""
+    from app.executor.runner import (  # local: runner pulls in the AI and bug modules
+        guard_location,
+        settle,
+    )
+    from app.planner.rules import sample_value
+
+    probes: list[tuple[str, dict]] = []
+    if settings.explore_probe_buttons:
+        probes += [
+            ("click", b) for b in inv["buttons"]
+            if not b.get("in_form") and b.get("visible") and b.get("text") and not b.get("disabled")
+            and not any(w in b["text"].lower() for w in DESTRUCTIVE_WORDS)
+        ]
+    if settings.explore_submit_forms:
+        probes += [("form", f) for f in inv["forms"] if f.get("submit")]
+    landed: list[str] = []
+    for kind, item in probes[:MAX_PROBES_PER_PAGE]:
+        key = f"{kind}:{item['selector']}:{item.get('text') or item['submit']['text']}"
+        if key in probed:
+            continue  # the same header button on every page is probed once
+        probed.add(key)
+        try:
+            await browser.navigate(page_url)
+            if kind == "form":
+                for fld in item["fields"]:
+                    value = sample_value(fld)
+                    if fld.get("visible") and value is not None:
+                        await browser.fill(fld["selector"], value)
+                await browser.click(item["submit"]["selector"])
+            else:
+                await browser.click(item["selector"])
+            await settle(browser)
+            await guard_location(browser, base_url)
+            url = await browser.get_current_url()
+        except BrowserError:
+            continue
+        if normalize_url(url) != normalize_url(page_url) and same_site(url, base_url) and should_follow(url, base_url):
+            landed.append(url)
+    return landed
+
+
 async def run_exploration(ctx: JobContext) -> None:
     async with SessionLocal() as db:
         exploration = await db.get(Exploration, ctx.job_id)
@@ -130,6 +177,8 @@ async def run_exploration(ctx: JobContext) -> None:
     queue: deque[tuple[str, int]] = deque([(base_url, 0)])
     seen: set[str] = {normalize_url(base_url)}
     contents: dict[str, str] = {}
+    probed: set[str] = set()
+    inventories: list[dict] = []
     found = 0
 
     async with open_session("explore", pin=target) as browser:
@@ -151,10 +200,13 @@ async def run_exploration(ctx: JobContext) -> None:
                 continue  # redirect to a page we already have
             seen.add(norm)
             key = content_key(inv)
+            if (obs["http_status"] or 0) >= 400:
+                key += final_url  # two different broken pages share one error template: still two pages
             if key in contents:
                 await ctx.log(f"{final_url} has the same content as {contents[key]}; skipped as duplicate")
                 continue
             contents[key] = final_url
+            inventories.append(inv)
 
             shot_path, shot_rel = new_path("explorations", str(ctx.job_id), f"page-{found + 1}.png")
             try:
@@ -193,6 +245,23 @@ async def run_exploration(ctx: JobContext) -> None:
                     if n not in seen and should_follow(link["href"], base_url):
                         seen.add(n)
                         queue.append((link["href"], depth + 1))
+                for url_found in await probe_interactions(browser, final_url, inv, base_url, probed):
+                    n = normalize_url(url_found)
+                    if n not in seen:
+                        seen.add(n)
+                        await ctx.log(f"Found {url_found} by acting on {final_url}")
+                        queue.append((url_found, depth + 1))
+
+        if settings.llm_enabled and inventories:
+            from app.explorer.journeys import (
+                record_journeys,  # local: journeys imports this module
+            )
+
+            await ctx.log("Recording multi-step journeys with the AI", progress=96)
+            journeys = await record_journeys(ctx, browser, inventories, base_url)
+            async with SessionLocal() as db:
+                (await db.get(Exploration, ctx.job_id)).journeys = journeys
+                await db.commit()
 
     await ctx.log(f"Exploration finished: {found} page(s) inventoried, {len(queue)} left unvisited (limits)")
 

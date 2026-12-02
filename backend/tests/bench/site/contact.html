@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Contact</title></head><body><header><nav aria-label="Main"><a href="/index.html">Home</a> <a href="/products.html">Products</a> <a href="/cart.html">Cart</a> <a href="/login.html">Login</a> <a href="/contact.html">Contact</a> <a href="/faq.html">FAQ</a> <a href="/clean.html">Feedback</a></nav></header><main>
+<h1>Contact us</h1>
+<form id="cf" novalidate>
+ <label for="n">Name</label> <input id="n" name="name" required>
+ <label for="em">Email</label> <input id="em" name="email" type="email" required>
+ <label for="m">Message</label> <textarea id="m" name="message" maxlength="20"></textarea>
+ <button type="submit">Send</button>
+</form>
+<p id="ok"></p>
+<script>
+// D10: JS-validation-less form: shows success even with empty fields (client-side validation missing, novalidate + preventDefault)
+document.getElementById('cf').addEventListener('submit',e=>{e.preventDefault(); document.getElementById('ok').textContent='Thanks! Message sent.';});
+</script>
+</main></body></html>

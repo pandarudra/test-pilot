@@ -3,6 +3,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 
+from app.ai.llm import available_models
 from app.api.deps import DB, User, claim_orphans, my_project_ids
 from app.auth import current_user
 from app.browser.base import ENGINES
@@ -76,6 +77,7 @@ async def dashboard(db: DB, user: User):
         passed=passed,
         failed=failed,
         errored=by_status.get(ExecutionStatus.error, 0),
+        needs_review=await count(Bug, Bug.status == BugStatus.needs_review, Bug.project_id.in_(mine)),
         open_bugs=await count(Bug, Bug.status == BugStatus.open, Bug.project_id.in_(mine)),
         success_rate=round(passed / (passed + failed), 4) if passed + failed else None,
         bugs_by_severity={str(k): v for k, v in by_severity.items()},
@@ -85,11 +87,14 @@ async def dashboard(db: DB, user: User):
 
 @router.get("/api/settings", response_model=SettingsOut)
 async def get_settings():
+    models = await available_models()
     db_kind = settings.database_url.split(":", 1)[0].split("+")[0]
     return SettingsOut(
         llm_enabled=settings.llm_enabled,
         llm_model=settings.llm_model,
         llm_base_url=settings.llm_base_url,
+        llm_model_available=None if models is None else settings.llm_model in models,
+        llm_models=[m for m in (models or []) if not any(x in m for x in ("embed", "guard", "safety", "retriever", "topic-control", "gliner", "pii", "detector", "calibration", "starcoder", "cosmos", "reward", "rerank"))][:40],
         browser_engine=settings.browser_engine,
         engines={name: {**asdict(e), "capabilities": sorted(e.capabilities)} for name, e in ENGINES.items()},
         allow_private_targets=settings.allow_private_targets,
