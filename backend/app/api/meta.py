@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 
 from app.ai.llm import available_models
-from app.api.deps import DB, User, claim_orphans, my_project_ids
+from app.api.deps import DB, User, claim_orphans, my_project_ids, owned_by
 from app.auth import current_user
 from app.browser.base import ENGINES
 from app.config import settings
@@ -58,7 +58,7 @@ async def dashboard(db: DB, user: User):
     )
 
     activity = []
-    mine_rows = (await db.execute(select(Project.id, Project.public_id, Project.name).where(Project.owner_id == user))).all()
+    mine_rows = (await db.execute(select(Project.id, Project.public_id, Project.name).where(owned_by(user)))).all()
     names = {pid: name for pid, _, name in mine_rows}
     uids = {pid: uid for pid, uid, _ in mine_rows}
     for e in await db.scalars(select(Exploration).where(Exploration.project_id.in_(mine)).order_by(Exploration.id.desc()).limit(8)):
@@ -70,7 +70,7 @@ async def dashboard(db: DB, user: User):
     activity.sort(key=lambda a: a["at"], reverse=True)
 
     return DashboardStats(
-        projects=await count(Project, Project.owner_id == user),
+        projects=await count(Project, owned_by(user)),
         explorations=await count(Exploration, Exploration.project_id.in_(mine)),
         test_runs=await count(TestRun, TestRun.project_id.in_(mine)),
         test_cases=await count(TestCase, TestCase.project_id.in_(mine)),

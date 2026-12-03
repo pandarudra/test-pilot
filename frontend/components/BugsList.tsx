@@ -88,6 +88,7 @@ function BugRow({ bug }: { bug: Bug }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge value={bug.severity} />
           <Badge value={bug.category} />
+          <Badge value={bug.classification} />
           {bug.status !== "open" && <Badge value={bug.status} />}
           <span className="ml-1 text-[13px] font-[320]">
             {bug.occurrences > 1 ? `seen ${bug.occurrences} times, last ` : ""}

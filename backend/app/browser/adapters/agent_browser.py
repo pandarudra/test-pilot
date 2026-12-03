@@ -14,6 +14,7 @@ import os
 import tempfile
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.browser.base import (
     ENGINES,
@@ -24,29 +25,58 @@ from app.browser.base import (
     Snapshot,
 )
 from app.config import settings
+from app.security.egress_proxy import EgressProxy, Limits
+from app.security.netpolicy import EgressPolicy, Resolver
 from app.security.url_guard import Target
 
 log = logging.getLogger(__name__)
 
+_PROXY_ENV = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"}
 _STALE_MARKERS = ("no longer loaded", "Ref not found", "Stale ref", "Element not found: @")
 
 
+def _destination(url: str) -> tuple[str, int]:
+    p = urlsplit(url)
+    try:
+        port = p.port or (443 if p.scheme in ("https", "wss") else 80)
+    except ValueError:
+        port = 0
+    return (p.hostname or "").lower(), port
+
+
 class AgentBrowserSession(BrowserSession):
-    def __init__(self, engine: str | None = None, pin: Target | None = None, idle_timeout: str = "15m"):
+    def __init__(
+        self,
+        engine: str | None = None,
+        pin: Target | None = None,
+        idle_timeout: str = "15m",
+        allow_exact: frozenset[tuple[str, int]] = frozenset(),
+        label: str = "",
+        resolver: Resolver | None = None,
+    ):
         name = engine or settings.browser_engine
         if name not in ENGINES:
             raise BrowserError(f"Unknown browser engine '{name}'")
         self.engine = ENGINES[name]
         self.session_id = f"tp-{uuid.uuid4().hex[:12]}"
-        self._pin = pin
+        self._pin = pin  # kept for callers; the proxy resolves and pins every destination itself
         self._idle_timeout = idle_timeout
         self._launched = False
+        self._allow_exact = allow_exact
+        self._label = label or self.session_id
+        self._resolver = resolver  # tests inject a fake DNS; production always uses the system resolver
+        self.proxy: EgressProxy | None = None
 
     # ---------- plumbing ----------
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        env = {k: v for k, v in os.environ.items() if k.upper() not in _PROXY_ENV}  # an inherited proxy would bypass ours
         env["AGENT_BROWSER_NO_VERSION_CHECK"] = "1"
+        if self.proxy:
+            # Environment, not command-line flags, so a daemon or Chrome that is restarted by ANY later command
+            # (idle timeout, crash) comes back with the same network configuration.
+            env["AGENT_BROWSER_PROXY"] = self.proxy.url + "/"
+            env["AGENT_BROWSER_ARGS"] = "\n".join(self._chrome_flags())
         if settings.browser_executable:
             env["AGENT_BROWSER_EXECUTABLE_PATH"] = settings.browser_executable
         return env
@@ -100,15 +130,46 @@ class AgentBrowserSession(BrowserSession):
 
     # ---------- lifecycle ----------
 
+    def _chrome_flags(self) -> list[str]:
+        assert self.proxy
+        return [
+            f"--proxy-server={self.proxy.url}",
+            # Chrome never proxies loopback and link-local destinations unless told to. This removes that rule, so
+            # http://127.0.0.1/ and http://169.254.169.254/ reach the proxy, which refuses them.
+            "--proxy-bypass-list=<-loopback>",
+            # The browser resolves nothing itself: any lookup that is not the proxy's own address fails.
+            "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+            "--disable-quic",  # UDP does not go through an HTTP proxy
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-features=DnsOverHttps,AsyncDns,WebTransport",
+            "--disable-background-networking",  # no component updater, safe-browsing or sync traffic of its own
+            "--disable-component-update",
+            "--no-pings",
+        ]
+
     async def launch(self) -> None:
-        args = ["--idle-timeout", self._idle_timeout]
         if self.engine.name != "chrome":
-            args += ["--engine", self.engine.name]
-        if self._pin and self.engine.name == "chrome":
-            # DNS-rebinding guard: Chrome resolves the target host only to the IP we validated.
-            args += ["--args", f"--host-resolver-rules=MAP {self._pin.host} {self._pin.ip}"]
+            # Fail closed: the egress rules are only implemented for Chrome. Never run another engine unfiltered.
+            raise BrowserError(f"Engine '{self.engine.name}' cannot be used: egress filtering is only supported for chrome.")
+        self.proxy = EgressProxy(
+            EgressPolicy(
+                allow_private=settings.allow_private_targets,
+                allow_websockets=settings.egress_allow_websockets,
+                allow_exact=self._allow_exact,
+            ),
+            label=self._label,
+            resolver=self._resolver,
+            limits=Limits(
+                max_connections=settings.egress_max_connections,
+                idle_timeout=settings.egress_idle_timeout,
+                max_conn_bytes=settings.egress_max_conn_bytes,
+                max_session_bytes=settings.egress_max_session_bytes,
+            ),
+        )
+        await self.proxy.start()
         self._launched = True  # set first: a failed or timed-out launch can still leave a daemon to close
-        await self._run(*args, "open")
+        await self._run("--idle-timeout", self._idle_timeout, "open")
 
     async def close(self) -> None:
         if not self._launched:
@@ -118,6 +179,9 @@ class AgentBrowserSession(BrowserSession):
             await self._run("close", timeout=20)
         except BrowserError as exc:  # daemon already gone; idle-timeout reaps anything left
             log.warning("closing session %s failed: %s", self.session_id, exc)
+        finally:
+            if self.proxy:
+                await self.proxy.stop()
 
     # ---------- navigation / reading ----------
 
@@ -209,6 +273,7 @@ class AgentBrowserSession(BrowserSession):
         if Capability.network not in self.engine.capabilities:
             return []
         data = await self._run("network", "requests")
+        refused = self._refused_destinations()
         return [
             {
                 "url": r.get("url", ""),
@@ -218,7 +283,14 @@ class AgentBrowserSession(BrowserSession):
                 "failure": r.get("errorText") or r.get("failure"),
             }
             for r in data.get("requests", [])
+            if _destination(r.get("url", "")) not in refused
         ]
+
+    def _refused_destinations(self) -> set[tuple[str, int]]:
+        """Destinations the egress policy refused. Those requests failed because TestPilot blocked them, so they are
+        not evidence about the site and must never become a "failed request" defect; they are reported as blocked
+        egress (`proxy.stats.denials`, the run log, the audit log) instead."""
+        return {(d["host"].lower(), d["port"]) for d in self.proxy.stats.denials} if self.proxy else set()
 
     async def clear_observations(self) -> None:
         if Capability.console in self.engine.capabilities:
@@ -241,6 +313,10 @@ class AgentBrowserSession(BrowserSession):
             }
             for v in data.get("violations", [])
         ]
+
+    async def reset_state(self) -> None:
+        await self._run("cookies", "clear")  # all origins, including HttpOnly cookies that scripts cannot see
+        await super().reset_state()
 
     async def get_session_state(self) -> dict[str, Any]:
         return {"engine": self.engine.name, "session_id": self.session_id, "launched": self._launched}

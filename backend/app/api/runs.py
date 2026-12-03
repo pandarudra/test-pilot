@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy import select
 
-from app import jobs
+from app import audit, jobs
 from app.api.deps import (
     DB,
     Paging,
@@ -17,6 +17,7 @@ from app.auth import current_user
 from app.browser.base import BrowserError
 from app.executor.runner import run_tests
 from app.models import ExecutionStatus, JobStatus, TestCase, TestExecution, TestRun
+from app.reports.export import load_report, to_json, to_junit
 from app.reports.service import render_html, render_pdf
 from app.schemas import ExecutionOut, Page, RunCreate, RunOut
 
@@ -60,7 +61,7 @@ async def list_runs(
 ):
     stmt = select(TestRun).where(TestRun.project_id.in_(my_project_ids(user)))
     if finished:
-        stmt = stmt.where(TestRun.status.in_([JobStatus.completed, JobStatus.cancelled]))
+        stmt = stmt.where(TestRun.status.in_([JobStatus.completed, JobStatus.cancelled, JobStatus.timed_out]))
     return await paginate(db, stmt.order_by(TestRun.id.desc()), pager, RunOut)
 
 
@@ -114,3 +115,29 @@ async def report_pdf(run_id: int, db: DB, user: User):
     except BrowserError as exc:
         raise HTTPException(503, f"PDF rendering failed: {exc}") from exc
     return FileResponse(path, media_type="application/pdf", filename=f"testpilot-run-{run_id}.pdf")
+
+
+async def _finished_report(db, run_id: int, user, fmt: str):
+    run = await owned(db, TestRun, run_id, user)
+    if run.status in (JobStatus.queued, JobStatus.running):
+        raise HTTPException(409, f"Run {run_id} is still {run.status}; results can be exported once it has finished")
+    report = await load_report(db, run_id)
+    audit.event("report.exported", run=run_id, format=fmt, actor=getattr(user, "uid", user), via="token" if getattr(user, "is_token", False) else "session")
+    return report
+
+
+@router.get("/runs/{run_id}/report.junit.xml", responses={200: {"content": {"application/xml": {}}}})
+async def report_junit(run_id: int, db: DB, user: User, download: bool = False):
+    """JUnit XML for CI systems. Flaky tests carry `<flakyFailure>`, infrastructure problems are `<error>`, and an
+    incomplete run adds an `IncompleteRun` error so it can never look green. See docs/CI_INTEGRATION.md."""
+    body = to_junit(await _finished_report(db, run_id, user, "junit"))
+    headers = {"Content-Disposition": f'attachment; filename="testpilot-run-{run_id}.junit.xml"'} if download else {}
+    return Response(body, media_type="application/xml", headers=headers)
+
+
+@router.get("/runs/{run_id}/report.json", responses={200: {"content": {"application/json": {}}}})
+async def report_json(run_id: int, db: DB, user: User, download: bool = False):
+    """The versioned JSON report (schema: docs/api/report.schema.json)."""
+    body = to_json(await _finished_report(db, run_id, user, "json"))
+    headers = {"Content-Disposition": f'attachment; filename="testpilot-run-{run_id}.json"'} if download else {}
+    return Response(body, media_type="application/json", headers=headers)

@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.executor.reliability import run_verdict
 from app.models import (
     BugCategory,
     BugStatus,
@@ -266,6 +267,8 @@ class ExecutionOut(WithScreenshot):
     test_title: str
     status: ExecutionStatus
     step_results: list[dict]
+    attempts: list[dict] = Field(default_factory=list)
+    reproducibility: str | None = None
     failed_step: int | None
     error_message: str | None
     final_url: str
@@ -282,10 +285,17 @@ class RunOut(JobOut):
     failed: int
     errored: int
     needs_review: int = 0
+    flaky: int = 0
     current_test: str
     current_url: str
     test_case_ids: list[int] | None
     last_screenshot: str | None = Field(default=None, exclude=True)
+
+    @computed_field
+    @property
+    def verdict(self) -> str:
+        """passed | failed | partially_failed | infrastructure_error | timed_out | cancelled (or running/queued)."""
+        return run_verdict(self.status, self.passed, self.failed, self.errored)
 
     @computed_field
     @property
@@ -311,6 +321,8 @@ class BugOut(WithScreenshot):
     ai_analysis: dict | None
     proposal: str | None = None
     expected_behavior: str | None = None
+    classification: str
+    confidence: float | None = None
     occurrences: int
     first_seen: datetime
     last_seen: datetime
@@ -370,3 +382,42 @@ class SettingsOut(BaseModel):
     max_depth: int
     max_concurrent_jobs: int
     database: str
+
+
+# ---------- API tokens ----------
+
+TokenScope = Literal[
+    "projects:read", "projects:write", "tests:read", "tests:write", "runs:read", "runs:write",
+    "bugs:read", "bugs:write", "reports:read",
+]
+
+
+class TokenCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[TokenScope] = Field(min_length=1, max_length=20, description="What the token may do. There is no default and no admin scope")
+    project_id: str | None = Field(default=None, description="Public id of the one project it is limited to; null = all your projects")
+    expires_in_days: int | None = Field(default=90, ge=1, le=365, description="null = never expires (discouraged)")
+
+
+class TokenRotate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    grace_hours: int = Field(default=0, ge=0, le=72, description="Keep the old token working this long, so CI secrets can be swapped")
+
+
+class TokenOut(ORM):
+    id: str = Field(validation_alias="public_id")
+    name: str
+    prefix: str = Field(description="Shown so you can recognise a token; not enough to use it")
+    scopes: list[str]
+    project_id: str | None = Field(description="Public id of the project it is limited to, or null for all")
+    project_name: str | None = None
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    status: Literal["active", "expired", "revoked"]
+
+
+class TokenCreated(TokenOut):
+    token: str = Field(description="The secret. Shown once, now; only its hash is stored")

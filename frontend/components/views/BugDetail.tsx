@@ -49,6 +49,8 @@ export default function BugDetail() {
         <Badge value={bug.severity} />
         <Badge value={bug.category} />
         <Badge value={bug.status} />
+        <Badge value={bug.classification} />
+        {bug.confidence !== null && <span className="font-[320]" title="From how often the failure reproduced, not from the AI">{Math.round(bug.confidence * 100)}% confidence</span>}
         <span className="ml-1 font-[320]">
           Bug #{bug.id}
           {bug.test_key && ` from ${bug.test_key}`} · seen {bug.occurrences} time{bug.occurrences === 1 ? "" : "s"} · first {when(bug.first_seen)}

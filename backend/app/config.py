@@ -45,6 +45,12 @@ class Settings:
     # Auth: the Next.js app signs every request it forwards; the API trusts nothing else.
     internal_auth_secret: str = os.getenv("INTERNAL_AUTH_SECRET", "")
 
+    # Behind a reverse proxy the client address is in X-Forwarded-For. Only turn this on if that proxy sets the header
+    # itself (a client can write anything else): it decides which address failed token logins are counted against.
+    trust_forwarded_for: bool = _bool("TRUST_FORWARDED_FOR")
+    token_failures_per_window: int = int(os.getenv("TOKEN_FAILURE_LIMIT", "10"))  # failed logins per address per 5 minutes
+    token_requests_per_minute: int = int(os.getenv("TOKEN_REQUESTS_PER_MINUTE", "600"))
+
     # Safety / limits
     allow_private_targets: bool = _bool("ALLOW_PRIVATE_TARGETS")
     max_pages: int = int(os.getenv("CRAWL_MAX_PAGES", "15"))
@@ -55,6 +61,15 @@ class Settings:
     # site, so it is off unless you point TestPilot at a staging site.
     explore_probe_buttons: bool = _bool("EXPLORE_PROBE_BUTTONS", True)
     explore_submit_forms: bool = _bool("EXPLORE_SUBMIT_FORMS", False)
+    # A failed test is re-run this many more times from a clean state before it may be called a confirmed defect.
+    # 0 turns re-verification off; failures are then only ever "suspected".
+    flake_retries: int = int(os.getenv("FLAKE_RETRIES", "2"))
+    # Egress proxy every browser connection goes through (see docs/SECURE_BROWSER_NETWORKING.md). ws:// is off by default.
+    egress_allow_websockets: bool = _bool("EGRESS_ALLOW_WEBSOCKETS")
+    egress_max_connections: int = int(os.getenv("EGRESS_MAX_CONNECTIONS", "64"))
+    egress_idle_timeout: float = float(os.getenv("EGRESS_IDLE_TIMEOUT", "60"))
+    egress_max_conn_bytes: int = int(os.getenv("EGRESS_MAX_CONNECTION_MB", "200")) * 1024 * 1024
+    egress_max_session_bytes: int = int(os.getenv("EGRESS_MAX_SESSION_MB", "1024")) * 1024 * 1024
     journeys_per_exploration: int = int(os.getenv("JOURNEYS_PER_EXPLORATION", "3"))
     # Recording is slow on free models (one call per step). Stop starting work after this long so the job survives.
     journey_budget_seconds: float = float(os.getenv("JOURNEY_BUDGET_SECONDS", "420"))

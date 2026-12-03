@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the browser driver
+        run: npm install -g agent-browser@0.45.0 # the version the adapter is tested against
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - name: Migrations apply, match the models, and roll back
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/migrate.db
+          INTERNAL_AUTH_SECRET: ci-only
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: SSRF regression tests (policy, proxy, real browser against a hostile page)
+        run: uv run pytest tests/test_egress.py tests/test_egress_browser.py -q
+      - name: All tests
+        run: uv run pytest tests -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx eslint .
+      - run: npx tsc --noEmit

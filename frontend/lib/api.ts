@@ -3,8 +3,13 @@ export const API_URL = "/api/tp";
 
 // ---------- types (mirror backend/app/schemas.py) ----------
 
-export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type ExecStatus = "passed" | "failed" | "error" | "skipped" | "needs_review";
+export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
+/** `flaky` = failed, then passed when re-run. It is neither a pass nor a confirmed defect. */
+export type ExecStatus = "passed" | "failed" | "error" | "skipped" | "needs_review" | "flaky";
+/** One word for a whole run, so a CI gate can tell "the site is broken" from "our side broke". */
+export type RunVerdict = "queued" | "running" | "passed" | "failed" | "partially_failed" | "infrastructure_error" | "timed_out" | "cancelled";
+/** How far a finding can be trusted; see backend/app/executor/reliability.py. */
+export type BugClassification = "confirmed" | "suspected" | "flaky" | "needs_clarification" | "works_as_intended";
 export type Severity = "critical" | "high" | "medium" | "low";
 export type BugStatus = "open" | "resolved" | "ignored" | "needs_review";
 
@@ -46,6 +51,8 @@ export interface Run extends Job {
   failed: number;
   errored: number;
   needs_review: number;
+  flaky: number;
+  verdict: RunVerdict;
   current_test: string;
   current_url: string;
   test_case_ids: number[] | null;
@@ -58,6 +65,9 @@ export interface Execution {
   test_title: string;
   status: ExecStatus;
   step_results: { index: number; action: string; description: string; status: string; detail: string }[];
+  /** Every attempt, first to last. The first one is what the fields below describe. */
+  attempts: { status: ExecStatus; failed_step: number | null; error: string | null; duration_ms: number }[];
+  reproducibility: "reproducible" | "intermittent" | "inconclusive" | "infrastructure" | null;
   failed_step: number | null;
   error_message: string | null;
   final_url: string;
@@ -180,6 +190,9 @@ export interface Bug {
   proposal: string | null;
   /** The owner's answer to "what should it do?". */
   expected_behavior: string | null;
+  classification: BugClassification;
+  /** 0..1, from how often the failure reproduced (not from the AI). Null for questions. */
+  confidence: number | null;
   occurrences: number;
   first_seen: string;
   last_seen: string;
@@ -221,6 +234,30 @@ export interface Settings {
   max_depth: number;
   max_concurrent_jobs: number;
   database: string;
+}
+
+// ---------- API tokens ----------
+
+export type TokenStatus = "active" | "expired" | "revoked";
+
+export interface Token {
+  id: string;
+  name: string;
+  /** Recognisable, not usable: tp_<key id> */
+  prefix: string;
+  scopes: string[];
+  project_id: string | null;
+  project_name: string | null;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  status: TokenStatus;
+}
+
+/** Returned once, by create and rotate. `token` is never available again. */
+export interface TokenCreated extends Token {
+  token: string;
 }
 
 // ---------- client ----------

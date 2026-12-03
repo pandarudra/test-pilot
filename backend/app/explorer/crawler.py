@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from app.browser import open_session
+from app.browser import log_egress, open_session
 from app.browser.base import BrowserError, BrowserSession, Capability
 from app.config import settings
 from app.db import SessionLocal
@@ -262,6 +262,7 @@ async def run_exploration(ctx: JobContext) -> None:
             async with SessionLocal() as db:
                 (await db.get(Exploration, ctx.job_id)).journeys = journeys
                 await db.commit()
+        await log_egress(ctx, browser)
 
     await ctx.log(f"Exploration finished: {found} page(s) inventoried, {len(queue)} left unvisited (limits)")
 

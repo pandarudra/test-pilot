@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.exc import DBAPIError
 
 from app import jobs
-from app.api import bugs, meta, projects, runs
+from app.api import bugs, meta, projects, runs, tokens
 from app.api.deps import DB, User, owned
 from app.config import settings
 from app.models import Exploration, TestRun
@@ -63,7 +63,7 @@ async def database_unreachable(_: Request, exc: Exception) -> JSONResponse:
     raise exc
 
 
-for r in (meta.public, meta.router, projects.router, runs.router, bugs.router):
+for r in (meta.public, meta.router, projects.router, runs.router, bugs.router, tokens.router):
     app.include_router(r)
 
 settings.storage_dir.mkdir(parents=True, exist_ok=True)

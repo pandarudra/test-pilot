@@ -17,8 +17,8 @@ Legend: ✅ Completed · 🟡 Partially completed · ❌ Not implemented · ⛔ 
 | Project CRUD with authorization confirmation | ✅ | e2e: 422 without `authorized`, create, get, list, delete path |
 | SSRF guard (schemes, credentials, private/link-local/metadata, DNS) | ✅ | unit tests; e2e rejects `127.0.0.1` when not allowed |
 | DNS pinning for target host | ✅ | adapter passes `--host-resolver-rules`; probed manually; used in every e2e session |
-| Re-validation after in-test navigation | ✅ | implemented in `guard_location`; ⚠️ no test exercises a malicious redirect yet |
-| Subresource egress control | ❌ | needs a filtering proxy (roadmap) |
+| Re-validation after in-test navigation | ✅ | `guard_location`; since M2 every redirect hop is also judged by the egress proxy, with tests |
+| Subresource egress control | ✅ (browser process) | M2 filtering proxy, verified with a hostile page in real Chrome; OS/container isolation still missing, see the M2 section |
 | Bounded crawler (limits, normalization, de-dup, skip files/destructive links) | ✅ | unit + e2e (duplicate `/index.html` skipped) |
 | Page inventory (title, type, status, headings, links, forms, fields, buttons, inputs, menus) | ✅ | e2e checks contact form fields, 404 status |
 | Accessibility tree + axe audit | ✅ | e2e checks tree; a11y tests run |
@@ -84,7 +84,48 @@ Measured on the held-out benchmark in `backend/tests/bench` (14 planted defects 
 | Self-scoring benchmark (`tests/bench`) | ✅ | `drive.py rules\|ai`, `manifest.py` |
 | Dropdowns/checkboxes in journeys, authenticated areas, SPA route detection | ❌ | not built |
 
+## Added 2026-12-03 (M1 trustworthy execution; see [TECHNICAL_ROADMAP.md](TECHNICAL_ROADMAP.md))
+
+Audit and plan: [CURRENT_ARCHITECTURE.md](CURRENT_ARCHITECTURE.md), [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md), [QA_COVERAGE_MATRIX.md](QA_COVERAGE_MATRIX.md), [SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), [TESTING_STRATEGY.md](TESTING_STRATEGY.md). Suite: **75 tests pass**, `ruff`, `tsc`, `eslint` clean.
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Test isolation: cookies and local/session storage cleared before every test and every attempt | ✅ | `test_one_tests_cookies_and_storage_do_not_leak_into_the_next` (failed before the change) |
+| Failed or errored tests re-run from a clean state (`FLAKE_RETRIES`, default 2); reproducibility = reproducible / intermittent / inconclusive / infrastructure; every attempt recorded; the first failure's evidence is never overwritten | ✅ | unit table + 2 real-browser tests; benchmark: 0 flaky on the deterministic site |
+| New execution status `flaky` (failed once, passed on re-run): counted separately, never a pass, never a confirmed defect | ✅ | integration test + UI |
+| Bug `classification` (confirmed / suspected / flaky / needs clarification / works as intended) and deterministic `confidence`; only a reproduced failure is `confirmed`; re-detection can only raise it | ✅ | unit tests + UI; "not reproducible" is not built (needs history, M8) |
+| Run `verdict` (passed / failed / partially failed / infrastructure error / timed out / cancelled) and job status `timed_out` | 🟡 | verdict logic unit-tested and shown in the UI; the `timed_out` job path (`jobs.py`) is not exercised by a test |
+| Migration `c4e6a8b0d2f3` | 🟡 | tested on a throwaway SQLite database with old rows; **not applied to Supabase yet** |
+| UI: verdict badge, Flaky stat/filter, attempt history, classification and confidence badges | ✅ | driven in a real browser; 390/768/1024 px without overflow |
+| Run page refetches results when the run ends (pre-existing race dropped the last result) | ✅ | real-browser: list count equals header count at completion |
+
+Known cost: runs with many failures take longer (benchmark 73 s vs about 50 s). Passing tests are not re-run.
+
+## Added 2026-12-03 (M2 secure execution and CI/CD; see [TECHNICAL_ROADMAP.md](TECHNICAL_ROADMAP.md))
+
+Suite: **290 tests pass** (M1 + M2), `ruff`, `tsc`, `eslint` clean. Design docs: [SECURE_BROWSER_NETWORKING.md](SECURE_BROWSER_NETWORKING.md), [API_TOKENS.md](API_TOKENS.md), [CI_INTEGRATION.md](CI_INTEGRATION.md), [api/REPORT_SCHEMA.md](api/REPORT_SCHEMA.md).
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Address policy judged on the connected IP (v4/v6, mapped, NAT64, metadata, shared, reserved; private only with `ALLOW_PRIVATE_TARGETS`) | ✅ | `test_egress.py` (128 cases, mocked DNS, real `getaddrinfo` for encodings) |
+| Per-session filtering egress proxy (CONNECT + http; resolve once, connect to the checked IP; redirects re-judged; WebSocket gate; connection/time/byte limits; denials audited) | ✅ | unit tests plus 10 real-Chrome tests against a hostile page: zero connections reach the forbidden listener; mutation-checked |
+| Chrome cannot bypass the proxy (flags; no QUIC/WebRTC/DoH; proxy env stripped; fails closed; survives restart, popups, downloads, workers) | ✅ | `test_egress_browser.py` |
+| Cancelled or failed browser launch cleans up the daemon and proxy (bug found while verifying M2) | ✅ | `test_a_launch_that_is_cancelled_or_fails_…`; fails without the fix |
+| **OS/container egress isolation** | ❌ | documented with firewall guidance, not built or verifiable here. **Multi-tenant release blocked** |
+| API tokens: create, list, revoke, rotate (grace), scopes (9), project binding, expiry, last used, throttling, hash-only, never logged | ✅ | `test_tokens.py` (27) |
+| Token management UI (Settings → API tokens) | ✅ | driven in a real browser: create, one-time secret + copy, table, rotate, keep/confirm revoke, revoked state; 390/768/1024/1280 px without page overflow |
+| JSON report (schema 1.0, JSON Schema, deterministic) and JUnit XML (Jenkins + Surefire XSD) | ✅ | `test_export.py` (30); examples in `docs/api/examples` |
+| CI script `ci/testpilot.py`: exit codes 0/1/2/3/4/5/64, policies, no token leakage | ✅ | `test_ci_cli.py` (20): real server + real Chrome; also run through the Next.js gateway with a UI-created token |
+| GitHub composite action, example workflow, repository CI workflow | 🟡 | YAML parsed; the CLI they call is tested; **not executed on GitHub's runners** |
+| Structured audit events (egress, tokens, exports) | ✅ | tests grep for secrets; stored as log lines, **no audit table yet** (M10) |
+| Organisation-scoped tokens | ❌ | no organisation entity; "all my projects" tokens exist |
+| Migration `d5f7b9c1e3a4` (`api_tokens`) | 🟡 | upgrade, `alembic check`, downgrade and re-upgrade tested on SQLite (also in the CI workflow); **not applied to Supabase** |
+
+Found and fixed while verifying: the audit redactor masked the numeric `token_id`; `async with` browser sessions leaked the daemon when cancelled during launch; the test fixture reused a connection pool across event loops.
+
 ## What you need to do
+
+0. **Apply the M1 and M2 migrations to your database** (`c4e6a8b0d2f3`, `d5f7b9c1e3a4`). Restart `make run_backend` (it runs `alembic upgrade head` on start) or run `make migrate` (`cd backend && uv run alembic upgrade head`). Until then an already-running API that reloaded my code will error on runs, executions and bugs (M1 columns) and on every API-token call (M2 table) against Supabase. Rollback: `uv run alembic downgrade c4e6a8b0d2f3` (drops only `api_tokens`).
 
 1. Put your LLM settings in `backend/.env` (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); examples are in `.env.example`. Then use "Add AI-planned tests" on a project.
 2. Put your Supabase URI in `DATABASE_URL`, then run `make migrate`.

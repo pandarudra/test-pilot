@@ -131,6 +131,12 @@ class BrowserSession(ABC):
     @abstractmethod
     async def a11y_audit(self) -> list[dict[str, Any]]: ...
 
+    async def reset_state(self) -> None:
+        """Forget cookies and local/session storage, so one test cannot leak state (a login, a cart) into the next.
+        Storage is cleared on the page the browser is on now; navigate afterwards. Adapters add cookie clearing."""
+        if Capability.evaluate in self.engine.capabilities:
+            await self.evaluate("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return 1; })()")
+
     async def get_current_url(self) -> str:
         return (await self.get_page_info()).url
 
@@ -141,7 +147,13 @@ class BrowserSession(ABC):
         return {"engine": self.engine.name}
 
     async def __aenter__(self) -> Self:
-        await self.launch()
+        try:
+            await self.launch()
+        except BaseException:
+            # `async with` does not call __aexit__ when __aenter__ raises, so a cancelled or failed launch would leave
+            # the browser daemon (and the egress proxy) running.
+            await self.close()
+            raise
         return self
 
     async def __aexit__(self, *exc: object) -> None:

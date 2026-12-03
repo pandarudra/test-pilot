@@ -3,8 +3,9 @@ from sqlalchemy import select
 
 from app.ai.analysis import analyze_bug
 from app.ai.llm import LLMError
-from app.api.deps import DB, Paging, User, my_project_ids, owned, paginate
+from app.api.deps import DB, Paging, User, my_project_ids, owned, owned_by, paginate
 from app.auth import current_user
+from app.executor.reliability import CONFIRMED, NEEDS_CLARIFICATION, WORKS_AS_INTENDED
 from app.models import Bug, BugCategory, BugStatus, Priority, Project, TestCase
 from app.schemas import BugOut, BugPatch, Page
 
@@ -24,7 +25,7 @@ async def list_bugs(
 ):
     filters = [Bug.project_id.in_(my_project_ids(user))]
     if project_id is not None:
-        internal = await db.scalar(select(Project.id).where(Project.public_id == project_id, Project.owner_id == user))
+        internal = await db.scalar(select(Project.id).where(Project.public_id == project_id, owned_by(user)))
         filters.append(Bug.project_id == (internal if internal is not None else -1))  # unknown or foreign uuid: no rows
     if severity:
         filters.append(Bug.severity == severity)
@@ -50,8 +51,11 @@ async def patch_bug(bug_id: int, body: BugPatch, db: DB, user: User):
         # Answering "what should it do?" confirms the owner expects behavior the site does not have: a real bug.
         if body.status is None and bug.status == BugStatus.needs_review and bug.expected_behavior:
             bug.status = BugStatus.open
+            bug.classification = CONFIRMED  # the owner said what should happen and the site does not do it
     if body.status is not None:
         bug.status = body.status
+        if body.status == BugStatus.ignored and bug.classification == NEEDS_CLARIFICATION:
+            bug.classification = WORKS_AS_INTENDED
     await db.commit()
     return bug
 

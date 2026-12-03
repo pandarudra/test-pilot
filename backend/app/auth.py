@@ -5,6 +5,8 @@ directly: Next validates the session, then forwards the request with a signed he
 `x-testpilot-auth: <unix-ts>.<base64url(user id)>.<hmac-sha256>`. This module only trusts
 that header (shared secret INTERNAL_AUTH_SECRET, 60 s freshness), so the API stays safe
 even if it is reachable from the network.
+
+Machines (CI) send `Authorization: Bearer tp_...` instead; see tokens.py and docs/API_TOKENS.md.
 """
 
 import base64
@@ -13,7 +15,7 @@ import hmac
 import time
 from typing import Annotated
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
 from app.config import settings
 
@@ -50,8 +52,20 @@ def verify(value: str | None, secret: str | None = None, now: float | None = Non
         return None
 
 
-async def current_user(x_testpilot_auth: Annotated[str | None, Header(alias=HEADER)] = None) -> str:
+async def current_user(
+    request: Request,
+    x_testpilot_auth: Annotated[str | None, Header(alias=HEADER)] = None,
+    authorization: Annotated[str | None, Header()] = None,
+):
+    """A signed-in person (the web app's signed header) or an API token (`Authorization: Bearer tp_...`).
+    Returns a `tokens.Actor`: the owner's user id plus whatever restrictions a token carries."""
+    from app import tokens  # local: tokens imports the database layer
+
     user = verify(x_testpilot_auth)
-    if user is None:
-        raise HTTPException(401, "Not signed in")
-    return user
+    if user is not None:
+        return tokens.Actor(user)
+    if authorization and authorization[:7].lower() == "bearer ":
+        actor = await tokens.authenticate(authorization[7:].strip(), request)
+        tokens.enforce_scope(actor, request)
+        return actor
+    raise HTTPException(401, "Not signed in")

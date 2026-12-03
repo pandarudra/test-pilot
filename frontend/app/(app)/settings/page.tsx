@@ -2,7 +2,7 @@
 
 import { API_URL, type Settings } from "@/lib/api";
 import { useQuery } from "@/lib/store";
-import { Badge, ErrorState, Loading, Notice, PageHeader, SectionTitle, Table } from "@/components/ui";
+import { Badge, ButtonLink, ErrorState, Loading, Notice, PageHeader, SectionTitle, Table } from "@/components/ui";
 
 export default function SettingsPage() {
   const { data: s, error, reload } = useQuery<Settings>("/api/settings");
@@ -55,6 +55,11 @@ export default function SettingsPage() {
               </dl>
             </section>
           </div>
+          <section>
+            <SectionTitle>API tokens</SectionTitle>
+            <p className="quiet mb-5 max-w-[62ch]">Tokens let a CI system start runs and download JUnit and JSON reports. Each has its own permissions, project and expiry, and can be revoked at once.</p>
+            <ButtonLink href="/settings/tokens" variant="secondary">Manage API tokens</ButtonLink>
+          </section>
           <section>
             <SectionTitle>Browser engines</SectionTitle>
             <Table head={["Engine", "Tested", "Can do", "Use"]}>

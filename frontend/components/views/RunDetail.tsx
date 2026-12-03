@@ -2,7 +2,7 @@
 
 import { Download, ExternalLink, Square } from "lucide-react";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pagination } from "@/components/Pagination";
 import { api, API_URL, evidence, type Execution, isActive, type Run } from "@/lib/api";
 import { usePaged } from "@/lib/paged";
@@ -10,7 +10,7 @@ import { useJobStream, useQueries, useQuery, useUI } from "@/lib/store";
 import { LiveLog } from "@/components/views/ProjectOverview";
 import { A, Badge, Button, Caption, ErrorState, HorizonPanel, Loading, PageHeader, Pre, Progress, Segmented, SectionTitle, Stat, TextLink, Window, pct, when } from "@/components/ui";
 
-type Filter = "all" | "failed" | "needs_review" | "error" | "passed";
+type Filter = "all" | "failed" | "flaky" | "needs_review" | "error" | "passed";
 const PAGE_SIZE = 25;
 
 export default function RunDetail() {
@@ -26,9 +26,13 @@ export default function RunDetail() {
   const results = usePaged<Execution>(`/api/runs/${id}/executions`, { status: filter === "all" ? undefined : filter }, PAGE_SIZE);
 
   // While running, refetch the results on screen each time another test finishes.
-  const finished = run ? run.passed + run.failed + run.errored + run.needs_review : 0;
+  const finished = run ? run.passed + run.failed + run.errored + run.needs_review + run.flaky : 0;
+  // The last test's counts and the "completed" status often arrive in one update (progress is streamed once a second),
+  // so also refetch once more when a run we were watching ends, or the final result stays missing from the list.
+  const watched = useRef(false);
   useEffect(() => {
-    if (running && finished) useQueries.getState().invalidate(`/api/runs/${id}/executions`);
+    if (running) watched.current = true;
+    if (finished && (running || watched.current)) useQueries.getState().invalidate(`/api/runs/${id}/executions`);
   }, [running, finished, id]);
 
   async function cancel() {
@@ -45,9 +49,9 @@ export default function RunDetail() {
   if (!run) return <Loading />;
   const done = run.passed + run.failed;
   const shot = evidence(run.last_screenshot_url);
-  const counts: Record<Filter, number> = { all: run.passed + run.failed + run.errored + run.needs_review, failed: run.failed, needs_review: run.needs_review, error: run.errored, passed: run.passed };
+  const counts: Record<Filter, number> = { all: run.passed + run.failed + run.errored + run.needs_review + run.flaky, failed: run.failed, flaky: run.flaky, needs_review: run.needs_review, error: run.errored, passed: run.passed };
   const shown = results.items;
-  const bad = !running && (run.failed > 0 || run.status === "failed");
+  const bad = !running && (run.failed > 0 || run.verdict === "infrastructure_error" || run.verdict === "timed_out");
 
   return (
     <>
@@ -64,13 +68,14 @@ export default function RunDetail() {
 
       <HorizonPanel seed={running ? 11 : bad ? 3 : 7} glow={running ? 0.85 : 0.5}>
         <p className="flex flex-wrap items-center gap-3 text-[13px]">
-          <Badge onDark value={run.status} />
+          <Badge onDark value={run.verdict} />
           <span className="caption text-white/80">{when(run.started_at)}{run.finished_at && ` to ${when(run.finished_at)}`}</span>
         </p>
-        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-6">
+        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-3 lg:grid-cols-7">
           <Stat onDark label="Tests" value={run.total} />
           <Stat onDark label="Passed" value={run.passed} />
           <Stat onDark label="Failed" value={run.failed} note="App defects" />
+          <Stat onDark label="Flaky" value={run.flaky} note="Failed, then passed on re-run" />
           <Stat onDark label="Questions" value={run.needs_review} note="Need your answer, not bugs" />
           <Stat onDark label="Errors" value={run.errored} note="Automation, not bugs" />
           <Stat onDark label="Success rate" value={done ? pct(run.passed / done) : "—"} />
@@ -92,7 +97,7 @@ export default function RunDetail() {
             label="Filter results"
             value={filter}
             onChange={setFilter}
-            options={(["all", "failed", "needs_review", "error", "passed"] as const).map((f) => ({ value: f, label: `${f === "error" ? "errors" : f === "needs_review" ? "questions" : f} ${counts[f]}` }))}
+            options={(["all", "failed", "flaky", "needs_review", "error", "passed"] as const).map((f) => ({ value: f, label: `${f === "error" ? "errors" : f === "needs_review" ? "questions" : f} ${counts[f]}` }))}
           />
           {results.error && <div className="mt-8"><ErrorState message={results.error} onRetry={results.reload} /></div>}
           {shown.length === 0 && !results.loading && !results.placeholder ? (
@@ -141,6 +146,12 @@ function ExecutionRow({ e, open, toggle }: { e: Execution; open: boolean; toggle
       </button>
       {open && (
         <div className="space-y-6 pb-8 text-[14px] sm:px-2">
+          {e.attempts.length > 1 && (
+            <p className="text-[13px]" data-testid="attempts">
+              <span className="font-[600]">{e.reproducibility === "reproducible" ? "Reproduced" : e.reproducibility === "intermittent" ? "Intermittent" : e.reproducibility === "infrastructure" ? "Automation kept failing" : "Inconclusive"}:</span>{" "}
+              {e.attempts.map((a) => a.status).join(", ")} <span className="text-ink-soft">({e.attempts.length} attempts, each from a clean browser)</span>
+            </p>
+          )}
           <ol className="space-y-3">
             {e.step_results.map((s) => (
               <li key={s.index} className="grid grid-cols-[auto_1fr] gap-3">

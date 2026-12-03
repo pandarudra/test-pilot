@@ -13,6 +13,12 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.executor.reliability import (
+    NEEDS_CLARIFICATION,
+    bug_classification,
+    confidence,
+    stronger,
+)
 from app.models import (
     Bug,
     BugCategory,
@@ -263,6 +269,12 @@ async def record_bug(
         draft.severity = Priority.critical
     fp = fingerprint(draft.signature)
     now = datetime.now(UTC)
+    # How far to trust it comes from how the failure reproduced, never from the AI. Questions are a different thing:
+    # nothing is claimed, so they carry no confidence.
+    if draft.status == BugStatus.needs_review:
+        cls, conf = NEEDS_CLARIFICATION, None
+    else:
+        cls, conf = bug_classification(execution.reproducibility), confidence(execution.reproducibility, len(execution.attempts))
     evidence = {
         "run_id": run_id,
         "test_key": test.key,
@@ -282,6 +294,10 @@ async def record_bug(
             bug.severity = draft.severity
         for k, v in evidence.items():
             setattr(bug, k, v)
+        if cls == bug.classification:
+            bug.confidence = max(conf or 0, bug.confidence or 0) if conf is not None else bug.confidence
+        elif stronger(bug.classification, cls):  # seen flaky before, reproduces now: better evidence wins
+            bug.classification, bug.confidence = cls, conf
         return bug, reopened
     bug = Bug(
         project_id=project_id,
@@ -293,6 +309,8 @@ async def record_bug(
         affected_url=draft.affected_url,
         failed_step=draft.failed_step,
         status=draft.status,
+        classification=cls,
+        confidence=conf,
         proposal=draft.proposal,
         first_seen=now,
         **evidence,

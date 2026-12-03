@@ -1,0 +1,189 @@
+{
+  "schema_version": "1.0",
+  "generator": {
+    "name": "TestPilot",
+    "version": "0.1.0"
+  },
+  "project": {
+    "id": "3f0c2c1e-8a6e-4b7e-9a55-0c8f4d2b7a10",
+    "name": "Shop (staging)",
+    "base_url": "https://staging.shop.example/"
+  },
+  "run": {
+    "id": 1,
+    "status": "completed",
+    "verdict": "infrastructure_error",
+    "started_at": "2026-12-03T10:00:00Z",
+    "finished_at": "2026-12-03T10:00:42Z",
+    "duration_ms": 42000,
+    "error": null
+  },
+  "environment": {
+    "browser": {
+      "engine": "chrome",
+      "headless": true
+    },
+    "flake_retries": 2,
+    "egress": {
+      "filtering_proxy": true,
+      "private_targets_allowed": false,
+      "websockets_allowed": false
+    }
+  },
+  "summary": {
+    "total": 2,
+    "executed": 2,
+    "not_run": 0,
+    "passed": 0,
+    "failed": 0,
+    "flaky": 0,
+    "errors": 2,
+    "needs_review": 0,
+    "skipped": 0,
+    "defects": {
+      "confirmed": 0,
+      "suspected": 0,
+      "flaky": 0,
+      "needs_clarification": 0,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      }
+    }
+  },
+  "suites": [
+    {
+      "name": "functional",
+      "totals": {
+        "tests": 2,
+        "passed": 0,
+        "failed": 0,
+        "flaky": 0,
+        "errors": 2,
+        "needs_review": 0,
+        "skipped": 0,
+        "duration_ms": 270000
+      },
+      "tests": [
+        {
+          "key": "TC-001",
+          "title": "Home page loads",
+          "category": "functional",
+          "priority": "medium",
+          "start_url": "https://staging.shop.example/",
+          "final_url": "https://staging.shop.example/",
+          "status": "error",
+          "reproducibility": "infrastructure",
+          "duration_ms": 135000,
+          "failed_step": null,
+          "message": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+          "attempts": [
+            {
+              "number": 1,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            },
+            {
+              "number": 2,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            },
+            {
+              "number": 3,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            }
+          ],
+          "assertions": [
+            {
+              "index": 0,
+              "action": "navigate",
+              "description": "Open the page",
+              "status": "passed",
+              "detail": "ok"
+            }
+          ],
+          "defect_id": null,
+          "evidence": {
+            "screenshot": null,
+            "console_errors": [],
+            "network_failures": []
+          }
+        },
+        {
+          "key": "TC-002",
+          "title": "Checkout button works",
+          "category": "functional",
+          "priority": "medium",
+          "start_url": "https://staging.shop.example/",
+          "final_url": "https://staging.shop.example/",
+          "status": "error",
+          "reproducibility": "infrastructure",
+          "duration_ms": 135000,
+          "failed_step": null,
+          "message": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+          "attempts": [
+            {
+              "number": 1,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            },
+            {
+              "number": 2,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            },
+            {
+              "number": 3,
+              "status": "error",
+              "failed_step": null,
+              "error": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s",
+              "duration_ms": 45000
+            }
+          ],
+          "assertions": [
+            {
+              "index": 0,
+              "action": "navigate",
+              "description": "Open the page",
+              "status": "passed",
+              "detail": "ok"
+            }
+          ],
+          "defect_id": null,
+          "evidence": {
+            "screenshot": null,
+            "console_errors": [],
+            "network_failures": []
+          }
+        }
+      ]
+    }
+  ],
+  "defects": [],
+  "infrastructure": {
+    "run_incomplete": false,
+    "errors": [
+      {
+        "test_key": "TC-001",
+        "message": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s"
+      },
+      {
+        "test_key": "TC-002",
+        "message": "Could not prepare or open https://staging.shop.example/: Browser command timed out after 45s"
+      }
+    ]
+  }
+}

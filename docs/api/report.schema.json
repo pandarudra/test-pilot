@@ -1,0 +1,916 @@
+{
+  "$defs": {
+    "Assertion": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "action": {
+          "title": "Action",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "error",
+            "needs_review"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "action",
+        "description",
+        "status",
+        "detail"
+      ],
+      "title": "Assertion",
+      "type": "object"
+    },
+    "Attempt": {
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "description": "1 is the original run; 2.. are re-runs from a clean browser",
+          "title": "Number",
+          "type": "integer"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "failed_step": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Failed Step"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "status",
+        "failed_step",
+        "error",
+        "duration_ms"
+      ],
+      "title": "Attempt",
+      "type": "object"
+    },
+    "Browser": {
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "title": "Engine",
+          "type": "string"
+        },
+        "headless": {
+          "default": true,
+          "title": "Headless",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "engine"
+      ],
+      "title": "Browser",
+      "type": "object"
+    },
+    "Defect": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "resolved",
+            "ignored",
+            "needs_review"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "classification": {
+          "enum": [
+            "confirmed",
+            "suspected",
+            "flaky",
+            "needs_clarification",
+            "works_as_intended"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "0..1, computed from how the failure reproduced; null for questions",
+          "title": "Confidence"
+        },
+        "test_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Test Key"
+        },
+        "affected_url": {
+          "title": "Affected Url",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "reproduction_steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reproduction Steps",
+          "type": "array"
+        },
+        "occurrences": {
+          "title": "Occurrences",
+          "type": "integer"
+        },
+        "first_seen": {
+          "format": "date-time",
+          "title": "First Seen",
+          "type": "string"
+        },
+        "last_seen": {
+          "format": "date-time",
+          "title": "Last Seen",
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/DefectEvidence"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "severity",
+        "status",
+        "classification",
+        "confidence",
+        "test_key",
+        "affected_url",
+        "description",
+        "reproduction_steps",
+        "occurrences",
+        "first_seen",
+        "last_seen",
+        "evidence"
+      ],
+      "title": "Defect",
+      "type": "object"
+    },
+    "DefectEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "screenshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Screenshot"
+        },
+        "console_logs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Console Logs",
+          "type": "array"
+        },
+        "network_logs": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Network Logs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "screenshot",
+        "console_logs",
+        "network_logs"
+      ],
+      "title": "DefectEvidence",
+      "type": "object"
+    },
+    "Defects": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {
+          "description": "Reproduced on every re-run: a real, repeatable failure",
+          "title": "Confirmed",
+          "type": "integer"
+        },
+        "suspected": {
+          "description": "Failed, but was not (or could not be) re-verified",
+          "title": "Suspected",
+          "type": "integer"
+        },
+        "flaky": {
+          "description": "Failed once and passed on re-run: intermittent",
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "needs_clarification": {
+          "description": "No defect proven; a person has to say what is expected",
+          "title": "Needs Clarification",
+          "type": "integer"
+        },
+        "by_severity": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Confirmed and suspected defects only",
+          "propertyNames": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "title": "By Severity",
+          "type": "object"
+        }
+      },
+      "required": [
+        "confirmed",
+        "suspected",
+        "flaky",
+        "needs_clarification",
+        "by_severity"
+      ],
+      "title": "Defects",
+      "type": "object"
+    },
+    "Egress": {
+      "additionalProperties": false,
+      "properties": {
+        "filtering_proxy": {
+          "description": "Every browser connection went through the egress filtering proxy",
+          "title": "Filtering Proxy",
+          "type": "boolean"
+        },
+        "private_targets_allowed": {
+          "description": "True only in local development (ALLOW_PRIVATE_TARGETS)",
+          "title": "Private Targets Allowed",
+          "type": "boolean"
+        },
+        "websockets_allowed": {
+          "title": "Websockets Allowed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "filtering_proxy",
+        "private_targets_allowed",
+        "websockets_allowed"
+      ],
+      "title": "Egress",
+      "type": "object"
+    },
+    "Environment": {
+      "additionalProperties": false,
+      "properties": {
+        "browser": {
+          "$ref": "#/$defs/Browser"
+        },
+        "flake_retries": {
+          "description": "How many times a failed test was re-run from a clean browser (0 = never re-verified)",
+          "title": "Flake Retries",
+          "type": "integer"
+        },
+        "egress": {
+          "$ref": "#/$defs/Egress"
+        }
+      },
+      "required": [
+        "browser",
+        "flake_retries",
+        "egress"
+      ],
+      "title": "Environment",
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "screenshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path relative to the API base URL, e.g. /evidence/runs/12/TC-001.png",
+          "title": "Screenshot"
+        },
+        "console_errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Console Errors",
+          "type": "array"
+        },
+        "network_failures": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Network Failures",
+          "type": "array"
+        }
+      },
+      "required": [
+        "screenshot",
+        "console_errors",
+        "network_failures"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "TestPilot",
+          "default": "TestPilot",
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "title": "Generator",
+      "type": "object"
+    },
+    "Infrastructure": {
+      "additionalProperties": false,
+      "properties": {
+        "run_incomplete": {
+          "title": "Run Incomplete",
+          "type": "boolean"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/InfrastructureError"
+          },
+          "title": "Errors",
+          "type": "array"
+        }
+      },
+      "required": [
+        "run_incomplete",
+        "errors"
+      ],
+      "title": "Infrastructure",
+      "type": "object"
+    },
+    "InfrastructureError": {
+      "additionalProperties": false,
+      "properties": {
+        "test_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Test Key"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test_key",
+        "message"
+      ],
+      "title": "InfrastructureError",
+      "type": "object"
+    },
+    "ProjectInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The project's public UUID",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "base_url"
+      ],
+      "title": "ProjectInfo",
+      "type": "object"
+    },
+    "RunInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "timed_out"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "verdict": {
+          "description": "passed | failed | partially_failed | infrastructure_error | timed_out | cancelled",
+          "enum": [
+            "passed",
+            "failed",
+            "partially_failed",
+            "infrastructure_error",
+            "timed_out",
+            "cancelled"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Started At"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Duration Ms"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the run itself failed, if it did; not a defect of the site",
+          "title": "Error"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "verdict",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error"
+      ],
+      "title": "RunInfo",
+      "type": "object"
+    },
+    "Suite": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The test category",
+          "title": "Name",
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/Totals"
+        },
+        "tests": {
+          "items": {
+            "$ref": "#/$defs/TestResult"
+          },
+          "title": "Tests",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "totals",
+        "tests"
+      ],
+      "title": "Suite",
+      "type": "object"
+    },
+    "Summary": {
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "description": "Tests the run was asked to execute",
+          "title": "Total",
+          "type": "integer"
+        },
+        "executed": {
+          "title": "Executed",
+          "type": "integer"
+        },
+        "not_run": {
+          "description": "total - executed: non-zero when the run was cancelled, timed out or crashed",
+          "title": "Not Run",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "flaky": {
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "errors": {
+          "description": "Infrastructure/automation errors: TestPilot could not execute the test; not a site defect",
+          "title": "Errors",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs Review",
+          "type": "integer"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "defects": {
+          "$ref": "#/$defs/Defects"
+        }
+      },
+      "required": [
+        "total",
+        "executed",
+        "not_run",
+        "passed",
+        "failed",
+        "flaky",
+        "errors",
+        "needs_review",
+        "skipped",
+        "defects"
+      ],
+      "title": "Summary",
+      "type": "object"
+    },
+    "TestResult": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "priority": {
+          "title": "Priority",
+          "type": "string"
+        },
+        "start_url": {
+          "title": "Start Url",
+          "type": "string"
+        },
+        "final_url": {
+          "title": "Final Url",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "flaky",
+            "error",
+            "skipped",
+            "needs_review"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reproducibility": {
+          "anyOf": [
+            {
+              "enum": [
+                "reproducible",
+                "intermittent",
+                "inconclusive",
+                "infrastructure"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reproducibility"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "failed_step": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Failed Step"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Message"
+        },
+        "attempts": {
+          "items": {
+            "$ref": "#/$defs/Attempt"
+          },
+          "title": "Attempts",
+          "type": "array"
+        },
+        "assertions": {
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          },
+          "title": "Assertions",
+          "type": "array"
+        },
+        "defect_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Defect Id"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "category",
+        "priority",
+        "start_url",
+        "final_url",
+        "status",
+        "reproducibility",
+        "duration_ms",
+        "failed_step",
+        "message",
+        "attempts",
+        "assertions",
+        "defect_id",
+        "evidence"
+      ],
+      "title": "TestResult",
+      "type": "object"
+    },
+    "Totals": {
+      "additionalProperties": false,
+      "properties": {
+        "tests": {
+          "title": "Tests",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "flaky": {
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "errors": {
+          "title": "Errors",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs Review",
+          "type": "integer"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tests",
+        "passed",
+        "failed",
+        "flaky",
+        "errors",
+        "needs_review",
+        "skipped",
+        "duration_ms"
+      ],
+      "title": "Totals",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "generator": {
+      "$ref": "#/$defs/Generator"
+    },
+    "project": {
+      "$ref": "#/$defs/ProjectInfo"
+    },
+    "run": {
+      "$ref": "#/$defs/RunInfo"
+    },
+    "environment": {
+      "$ref": "#/$defs/Environment"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "suites": {
+      "items": {
+        "$ref": "#/$defs/Suite"
+      },
+      "title": "Suites",
+      "type": "array"
+    },
+    "defects": {
+      "items": {
+        "$ref": "#/$defs/Defect"
+      },
+      "title": "Defects",
+      "type": "array"
+    },
+    "infrastructure": {
+      "$ref": "#/$defs/Infrastructure"
+    }
+  },
+  "required": [
+    "generator",
+    "project",
+    "run",
+    "environment",
+    "summary",
+    "suites",
+    "defects",
+    "infrastructure"
+  ],
+  "title": "Report",
+  "type": "object"
+}

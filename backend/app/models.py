@@ -14,6 +14,7 @@ from sqlalchemy import (
     JSON,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -36,6 +37,7 @@ class JobStatus(StrEnum):
     completed = "completed"
     failed = "failed"
     cancelled = "cancelled"
+    timed_out = "timed_out"  # hit JOB_TIMEOUT_SECONDS: partial results are kept, the run is not a verdict on the site
 
 
 class ExecutionStatus(StrEnum):
@@ -43,6 +45,7 @@ class ExecutionStatus(StrEnum):
     failed = "failed"
     error = "error"  # infrastructure / automation problem, not an app defect
     skipped = "skipped"
+    flaky = "flaky"  # failed, then passed when re-run: not a pass, not a confirmed defect. Evidence of the failure is kept
     review = "needs_review"  # no defect proven, but a human has to answer a question (see Bug.expected_behavior)
 
 
@@ -223,6 +226,7 @@ class TestRun(_Job, Base):
     failed: Mapped[int] = mapped_column(Integer, default=0)
     errored: Mapped[int] = mapped_column(Integer, default=0)
     needs_review: Mapped[int] = mapped_column(Integer, default=0)
+    flaky: Mapped[int] = mapped_column(Integer, default=0)
     current_test: Mapped[str] = mapped_column(String(300), default="")
     current_url: Mapped[str] = mapped_column(String(2048), default="")
     last_screenshot: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -250,6 +254,10 @@ class TestExecution(Base):
     step_results: Mapped[list[dict]] = mapped_column(JSON, default=list)
     failed_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # One entry per attempt: {status, failed_step, error, duration_ms}. The first attempt is the one reported above.
+    attempts: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    # reproducible | intermittent | inconclusive | infrastructure; null when the test passed or was never re-run.
+    reproducibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
     final_url: Mapped[str] = mapped_column(String(2048), default="")
     console_errors: Mapped[list[str]] = mapped_column(JSON, default=list)
     network_failures: Mapped[list[dict]] = mapped_column(JSON, default=list)
@@ -287,6 +295,9 @@ class Bug(Base):
     ai_analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     proposal: Mapped[str | None] = mapped_column(Text, nullable=True)  # what the engine thinks the control should do
     expected_behavior: Mapped[str | None] = mapped_column(Text, nullable=True)  # the owner's answer
+    # confirmed | suspected | flaky | needs_clarification | works_as_intended (see executor/reliability.py)
+    classification: Mapped[str] = mapped_column(String(20), default="suspected")
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
     first_seen: Mapped[datetime] = _ts()
     last_seen: Mapped[datetime] = _ts()
@@ -296,3 +307,28 @@ class Bug(Base):
     @property
     def project_uid(self) -> str:
         return self.project.public_id
+
+
+class ApiToken(Base):
+    """A credential for machines (CI). Only a hash is stored: the secret is shown once, when it is created.
+
+    owner_id is the tenant (the signed-in user who created it); project_id narrows it to one project, null means every
+    project of that owner (the "organization" scope until organizations exist, see docs/API_TOKENS.md)."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)  # internal only
+    public_id: Mapped[str] = mapped_column(String(36), unique=True, index=True, default=lambda: str(uuid.uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    key_id: Mapped[str] = mapped_column(String(12), unique=True)  # the visible, non-secret half: tp_<key_id>_<secret>
+    token_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the whole token
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rotated_from_id: Mapped[int | None] = mapped_column(ForeignKey("api_tokens.id", ondelete="SET NULL"), nullable=True)
+
+    project: Mapped[Project | None] = relationship(lazy="joined")

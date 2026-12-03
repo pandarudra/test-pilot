@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import load_only
 
 from app import jobs
@@ -11,12 +11,14 @@ from app.api.deps import (
     fetch_page,
     job_events,
     owned,
+    owned_by,
     owned_project,
     paginate,
 )
 from app.auth import current_user
 from app.explorer.crawler import run_exploration
 from app.models import (
+    ApiToken,
     Bug,
     BugStatus,
     DiscoveredPage,
@@ -114,7 +116,7 @@ async def _summaries(db, projects: list[Project]) -> list[ProjectSummary]:
 @router.get("/projects", response_model=Page[ProjectSummary])
 async def list_projects(db: DB, user: User, pager: Paging, search: str | None = Query(default=None, max_length=200)):
     await claim_orphans(db, user)
-    stmt = select(Project).where(Project.owner_id == user)
+    stmt = select(Project).where(owned_by(user))
     if search:
         stmt = stmt.where(or_(Project.name.ilike(f"%{search}%"), Project.base_url.ilike(f"%{search}%")))
     total, rows = await fetch_page(db, stmt.order_by(Project.id.desc()), pager)
@@ -128,7 +130,9 @@ async def create_project(body: ProjectCreate, db: DB, user: User):
         await check_url(str(body.base_url))
     except UnsafeURLError as exc:
         raise HTTPException(422, str(exc)) from exc
-    project = Project(owner_id=user, name=body.name.strip(), base_url=str(body.base_url), description=body.description)
+    if getattr(user, "project_id", None) is not None:
+        raise HTTPException(403, "A token bound to one project cannot create projects")
+    project = Project(owner_id=getattr(user, "uid", user), name=body.name.strip(), base_url=str(body.base_url), description=body.description)
     db.add(project)
     await db.commit()
     return project
@@ -145,6 +149,7 @@ async def delete_project(project_id: str, db: DB, user: User):
     for model in (Exploration, TestRun):
         for job_id in await db.scalars(select(model.id).where(model.project_id == project.id, model.status.in_(ACTIVE))):
             jobs.cancel(model, job_id)
+    await db.execute(delete(ApiToken).where(ApiToken.project_id == project.id))  # tokens bound to it die with it, on SQLite too
     await db.delete(project)
     await db.commit()
 

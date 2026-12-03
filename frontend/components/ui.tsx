@@ -177,9 +177,20 @@ const tone: Record<string, string> = {
   high: "bg-block-coral",
   medium: "bg-block-cream",
   needs_review: "bg-block-lilac",
+  needs_clarification: "bg-block-lilac",
+  confirmed: "bg-block-pink",
+  suspected: "bg-block-cream",
+  flaky: "bg-block-cream",
+  works_as_intended: "bg-block-mint",
+  partially_failed: "bg-block-pink",
+  infrastructure_error: "bg-block-cream",
+  timed_out: "bg-block-cream",
   running: "bg-block-lilac",
   queued: "bg-block-lilac",
   ai: "bg-block-lilac",
+  active: "bg-block-mint",
+  expired: "bg-block-cream",
+  revoked: "bg-block-pink",
 };
 export function Badge({ value, className, onDark = false }: { value: string | null | undefined; className?: string; onDark?: boolean }) {
   if (!value) return null;

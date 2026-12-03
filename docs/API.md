@@ -91,6 +91,8 @@ A run no longer embeds its results: `GET /api/runs/{id}` returns the run only, a
 | GET | `/api/runs/{id}/events` | | **SSE** `data: <RunOut>` … `event: done` |
 | GET | `/api/runs/{id}/report.html?download=1` | | Self-contained HTML (screenshots inlined) |
 | GET | `/api/runs/{id}/report.pdf` | | PDF · 503 if rendering fails |
+| GET | `/api/runs/{id}/report.json` | | Versioned JSON report ([schema](api/REPORT_SCHEMA.md)) · 409 while queued/running |
+| GET | `/api/runs/{id}/report.junit.xml` | | JUnit XML · 409 while queued/running |
 
 ## Bugs
 | Method | Path | Body | Returns |
@@ -99,6 +101,43 @@ A run no longer embeds its results: `GET /api/runs/{id}` returns the run only, a
 | GET | `/api/bugs/{id}` | | `BugOut` |
 | PATCH | `/api/bugs/{id}` | `{status?: open\|resolved\|ignored\|needs_review, expected_behavior?: str}` (at least one). Answering a `needs_review` item with `expected_behavior` turns it into an open bug; `ignored` means "works as intended" | `BugOut` |
 | POST | `/api/bugs/{id}/analyze` | | `BugOut` with fresh `ai_analysis` · 503 if no LLM |
+
+## Reliability fields (added 2026-12-03, all additive)
+| Object | Field | Meaning |
+|---|---|---|
+| `RunOut` | `flaky` | Tests that failed, then passed on re-run |
+| `RunOut` | `verdict` | `passed` · `failed` · `partially_failed` · `infrastructure_error` · `timed_out` · `cancelled` (or `queued`/`running`). Derived from status and counts; use it, not `status`, to gate a build |
+| `RunOut.status` | `timed_out` | New value: the job hit `JOB_TIMEOUT_SECONDS`; results saved so far are kept |
+| `ExecutionOut` | `status: "flaky"` | New value. Not a pass, not a confirmed defect |
+| `ExecutionOut` | `attempts[]` | `{status, failed_step, error, duration_ms}` for every attempt; the first one is what the other fields describe |
+| `ExecutionOut` | `reproducibility` | `reproducible` · `intermittent` · `inconclusive` · `infrastructure` · `null` (passed, or never re-run) |
+| `BugOut` | `classification` | `confirmed` · `suspected` · `flaky` · `needs_clarification` · `works_as_intended`. Only a failure that reproduced on every re-run is `confirmed` |
+| `BugOut` | `confidence` | 0..1 from how often the failure reproduced (never from the AI); `null` for questions |
+
+`FLAKE_RETRIES` (default 2) sets how many times a failed test is re-run; 0 disables re-verification.
+
+## Authentication, API tokens and scopes (added 2026-12-03, M2)
+Two ways in: the web gateway's signed header (a signed-in person), or `Authorization: Bearer tp_…` (an API token). Tokens are created in **Settings → API tokens** or by the session-only endpoints below. Details: [API_TOKENS.md](API_TOKENS.md).
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/tokens` | | `TokenOut[]` (metadata only) · session only |
+| GET | `/api/tokens/scopes` | | scope names and descriptions · session only |
+| GET | `/api/tokens/{id}` | | `TokenOut` · session only |
+| POST | `/api/tokens` | `{name, scopes[], project_id?, expires_in_days? = 90}` | `TokenCreated` 201: includes `token`, shown **once** · 409 at 50 active tokens |
+| DELETE | `/api/tokens/{id}` | | `TokenOut` with `status: revoked`; the token stops working immediately |
+| POST | `/api/tokens/{id}/rotate` | `{grace_hours? = 0 (max 72)}` | `TokenCreated` 201 (the replacement, shown once) · 409 if not active |
+
+Scopes: `projects:read`, `projects:write`, `tests:read`, `tests:write`, `runs:read`, `runs:write`, `bugs:read`, `bugs:write`, `reports:read`. No admin scope. Every route's scope is in `backend/app/scopes.py`; a route not listed there is refused for tokens. A token can never manage tokens, delete a project or read `/api/settings`.
+
+| Status | Meaning |
+|---|---|
+| 401 | missing/invalid/expired/revoked token (`WWW-Authenticate: Bearer`) |
+| 403 | the token lacks the scope (`it needs runs:write`), or the route is session-only |
+| 404 | a project-bound token asking about another project, or any foreign id |
+| 429 | too many failed attempts from an address (`Retry-After: 300`), or a token over 600 requests/min (`Retry-After: 60`) |
+
+Example (CI): `curl -H "Authorization: Bearer $TESTPILOT_TOKEN" -X POST $URL/api/projects/<uuid>/runs -H 'content-type: application/json' -d '{}'`. Exit-code semantics for pipelines: [CI_INTEGRATION.md](CI_INTEGRATION.md).
 
 ## Evidence
 `GET /evidence/<path>`: screenshots referenced by `screenshot_url` / `last_screenshot_url` fields.

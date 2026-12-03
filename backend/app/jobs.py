@@ -68,7 +68,7 @@ def start(model: JobModel, job_id: int, work: Callable[[JobContext], Awaitable[N
         except TimeoutError:
             await ctx.log(
                 f"Timed out after {settings.job_timeout_seconds:.0f}s",
-                status=JobStatus.failed,
+                status=JobStatus.timed_out,
                 error="Job timed out",
                 finished_at=datetime.now(UTC),
             )

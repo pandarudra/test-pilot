@@ -1,0 +1,46 @@
+# Copy to .github/workflows/testpilot.yml in the repository whose site you want to test.
+#
+# One-time setup (see docs/CI_INTEGRATION.md):
+#   1. In TestPilot > Settings > API tokens, create a token limited to this project with the scopes
+#      runs:read, runs:write and reports:read. Copy it once.
+#   2. In GitHub: Settings > Secrets and variables > Actions: add TESTPILOT_TOKEN (the token) and, as variables,
+#      TESTPILOT_URL and TESTPILOT_PROJECT.
+name: TestPilot
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testpilot-${{ github.ref }}
+  cancel-in-progress: true  # a newer push cancels the older run on the TestPilot server too
+
+jobs:
+  testpilot:
+    # Secrets are not available to workflows from forks, so a fork's pull request cannot run this.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Deploy or wait for your preview/staging environment here, then point the TestPilot project at it.
+      - uses: actions/checkout@v4
+        with:
+          repository: your-org/test-pilot # where this action lives (or vendor ci/testpilot.py into your repository)
+          path: .testpilot
+      - id: testpilot
+        uses: ./.testpilot/.github/actions/testpilot
+        with:
+          url: ${{ vars.TESTPILOT_URL }}
+          project: ${{ vars.TESTPILOT_PROJECT }}
+          token: ${{ secrets.TESTPILOT_TOKEN }}
+          fail-on: high          # block the merge on confirmed high or critical defects
+          fail-on-flaky: false   # flaky tests are reported as warnings; set true to block on them
+          infra: fail            # if TestPilot itself breaks, the build does not pass
+          timeout: "1500"
+      # Optional: show the results as annotations on the pull request with a JUnit reporter of your choice, e.g.
+      # - uses: mikepenz/action-junit-report@v4
+      #   if: always()
+      #   with: { report_paths: testpilot-junit.xml }

@@ -9,12 +9,13 @@ from sqlalchemy import select
 
 from app.ai.analysis import analyze_bug, propose_behavior
 from app.ai.llm import LLMError
-from app.browser import open_session
+from app.browser import log_egress, open_session
 from app.browser.base import BrowserError, BrowserSession, Capability
 from app.bugs.detector import record_bug
 from app.config import settings
 from app.db import SessionLocal
 from app.executor.assertions import capture_state, check, failed_same_site
+from app.executor.reliability import INFRASTRUCTURE, INTERMITTENT, classify_attempts
 from app.jobs import JobContext
 from app.models import (
     Bug,
@@ -47,6 +48,8 @@ class ExecutionResult:
     review_steps: list[int] = field(default_factory=list)
     screenshot_path: str | None = None
     duration_ms: int = 0
+    attempts: list[dict] = field(default_factory=list)  # one entry per attempt; this result is the first one
+    reproducibility: str | None = None
 
 
 async def settle(browser: BrowserSession, timeout: float = 10) -> None:
@@ -108,7 +111,9 @@ async def run_action(step: TestStep, browser: BrowserSession, base_url: str) -> 
     return "done"
 
 
-async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str) -> ExecutionResult:
+async def execute_test(
+    browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str, attempt: int = 0
+) -> ExecutionResult:
     started = time.monotonic()
     result = ExecutionResult(status=ExecutionStatus.passed)
     missing = [c for c in test.required_capabilities if Capability(c) not in browser.engine.capabilities]
@@ -121,6 +126,7 @@ async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, e
         if Capability.viewport in browser.engine.capabilities:
             await browser.set_viewport(*DESKTOP)
         await browser.clear_observations()
+        await browser.reset_state()  # no cookies or storage from the previous test (or the previous attempt)
         await browser.navigate(test.start_url)
         await settle(browser)
         if test.source == "journey":
@@ -159,7 +165,7 @@ async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, e
             result.failed_step = result.review_step
     except BrowserError as exc:
         result.status = ExecutionStatus.error
-        result.error_message = f"Could not open {test.start_url}: {exc}"
+        result.error_message = f"Could not prepare or open {test.start_url}: {exc}"
 
     # Evidence, whatever happened above. Each piece is best-effort and independent.
     try:
@@ -169,7 +175,8 @@ async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, e
     except BrowserError as exc:
         log.warning("evidence collection failed for %s: %s", test.key, exc)
     if Capability.screenshot in browser.engine.capabilities:
-        path, rel = new_path(evidence_key, f"{test.key}.png")
+        # A re-run never overwrites the screenshot of the failure it is checking.
+        path, rel = new_path(evidence_key, f"{test.key}.png" if attempt == 0 else f"{test.key}-retry{attempt}.png")
         try:
             await browser.screenshot(str(path))
             result.screenshot_path = rel
@@ -177,6 +184,33 @@ async def execute_test(browser: BrowserSession, test: TestCase, base_url: str, e
             log.warning("screenshot failed for %s: %s", test.key, exc)
     result.duration_ms = int((time.monotonic() - started) * 1000)
     return result
+
+
+def _attempt(res: ExecutionResult) -> dict:
+    return {"status": res.status.value, "failed_step": res.failed_step, "error": res.error_message, "duration_ms": res.duration_ms}
+
+
+async def execute_verified(browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str) -> ExecutionResult:
+    """Run a test; if it fails or errors, re-run it from a clean state (until one attempt passes, at most
+    FLAKE_RETRIES times) so a failure is only called reproducible when it reproduced.
+
+    The returned result is always the *first* attempt, with its own evidence. A later pass never erases it: it
+    changes the status to `flaky` instead, and every attempt stays in `attempts`."""
+    first = await execute_test(browser, test, base_url, evidence_key)
+    first.attempts = [_attempt(first)]
+    if first.status not in (ExecutionStatus.failed, ExecutionStatus.error):
+        return first
+    for n in range(1, settings.flake_retries + 1):
+        again = await execute_test(browser, test, base_url, evidence_key, attempt=n)
+        first.attempts.append(_attempt(again))
+        if again.status == ExecutionStatus.passed:
+            break
+    first.reproducibility = classify_attempts(first.attempts)
+    if first.reproducibility == INTERMITTENT:
+        first.status = ExecutionStatus.flaky
+    elif first.reproducibility == INFRASTRUCTURE:
+        first.status = ExecutionStatus.error
+    return first
 
 
 async def run_tests(ctx: JobContext) -> None:
@@ -200,14 +234,14 @@ async def run_tests(ctx: JobContext) -> None:
 
     caps = frozenset(Capability(c) for t in tests for c in t.required_capabilities)
     await ctx.update(total=len(tests))
-    counts = {"passed": 0, "failed": 0, "errored": 0, "needs_review": 0}
+    counts = {"passed": 0, "failed": 0, "errored": 0, "needs_review": 0, "flaky": 0}
     new_bug_ids: list[int] = []
 
     async with open_session("execute", pin=target, extra=caps) as browser:
         await ctx.log(f"Browser session started ({browser.engine.name}); running {len(tests)} test(s)")
         for n, test in enumerate(tests, 1):
             await ctx.log(f"{test.key}: {test.title}", current_test=f"{test.key} {test.title}"[:300])
-            res = await execute_test(browser, test, base_url, f"runs/{ctx.job_id}")
+            res = await execute_verified(browser, test, base_url, f"runs/{ctx.job_id}")
             async with SessionLocal() as db:
                 execution = TestExecution(
                     run_id=ctx.job_id,
@@ -216,6 +250,8 @@ async def run_tests(ctx: JobContext) -> None:
                     test_title=test.title,
                     status=res.status,
                     step_results=res.step_results,
+                    attempts=res.attempts,
+                    reproducibility=res.reproducibility,
                     failed_step=res.failed_step,
                     error_message=res.error_message,
                     final_url=res.final_url,
@@ -229,7 +265,10 @@ async def run_tests(ctx: JobContext) -> None:
                 await db.flush()
                 questions = [await record_bug(db, project_id, ctx.job_id, execution, tc, i) for i in res.review_steps]
                 failed_bug = None
-                if res.status == ExecutionStatus.failed:
+                # A flaky test is filed (as flaky) only when its first attempt was a real assertion failure, not an automation error.
+                if res.status == ExecutionStatus.failed or (
+                    res.status == ExecutionStatus.flaky and res.attempts[0]["status"] == "failed"
+                ):
                     failed_bug = await record_bug(db, project_id, ctx.job_id, execution, tc)
                     questions = [q for q in questions if q[0].id != failed_bug[0].id]
                 linked = failed_bug or (questions[0] if questions else None)
@@ -245,7 +284,7 @@ async def run_tests(ctx: JobContext) -> None:
                         res.status = execution.status = ExecutionStatus.failed
                 tc.last_status = res.status
                 await db.commit()
-            key = {"passed": "passed", "failed": "failed", "error": "errored", "needs_review": "needs_review"}.get(res.status)
+            key = {"passed": "passed", "failed": "failed", "error": "errored", "needs_review": "needs_review", "flaky": "flaky"}.get(res.status)
             if key:
                 counts[key] += 1
             verdict = res.status.upper() + (f" - {res.error_message[:200]}" if res.error_message else "")
@@ -256,6 +295,7 @@ async def run_tests(ctx: JobContext) -> None:
                 last_screenshot=res.screenshot_path,
                 **counts,
             )
+        await log_egress(ctx, browser)
 
     if new_bug_ids and settings.llm_enabled:
         await analyze_new_bugs(ctx, new_bug_ids)

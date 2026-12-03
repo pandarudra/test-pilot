@@ -45,6 +45,8 @@ async def db_ready():
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield
+    # Every test has its own event loop; a pooled connection or a pool queue bound to a finished loop breaks the next test.
+    await engine.dispose()
 
 
 class SignedAs(httpx.Auth):

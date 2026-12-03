@@ -1,6 +1,7 @@
 """Engine selection: pick an engine by the capabilities a task needs, never by assumption."""
 
 import os
+from collections import Counter
 
 from app.browser.adapters.agent_browser import AgentBrowserSession
 from app.browser.base import ENGINES, BrowserSession, Capability, UnsupportedCapability
@@ -29,3 +30,14 @@ def select_engine(purpose: str, extra: frozenset[Capability] = frozenset()) -> s
 
 def open_session(purpose: str, pin: Target | None = None, extra: frozenset[Capability] = frozenset()) -> BrowserSession:
     return AgentBrowserSession(engine=select_engine(purpose, extra), pin=pin)
+
+
+async def log_egress(ctx, browser) -> None:
+    """Say, in the run log, what the egress policy refused. These are not defects of the site under test."""
+    proxy = getattr(browser, "proxy", None)
+    if proxy and proxy.stats.denied:
+        reasons = ", ".join(f"{code} x{n}" for code, n in Counter(d["code"] for d in proxy.stats.denials).most_common(5))
+        await ctx.log(
+            f"Egress policy blocked {proxy.stats.denied} outbound request(s) from the pages under test ({reasons}). "
+            "They were not counted as defects of the site."
+        )

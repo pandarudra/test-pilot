@@ -1,0 +1,95 @@
+name: TestPilot
+description: Run a TestPilot project against your site and gate the build on the result (exit codes documented in docs/CI_INTEGRATION.md).
+author: TestPilot
+
+inputs:
+  url:
+    description: Base URL of your TestPilot installation, e.g. https://testpilot.example.com
+    required: true
+  project:
+    description: The project's id (the UUID in its URL)
+    required: true
+  token:
+    description: A TestPilot API token with runs:read, runs:write and reports:read. Pass it as a secret, never as plain text.
+    required: true
+  fail-on:
+    description: "Fail on confirmed defects of at least this severity: critical, high, medium, low, any or none"
+    default: any
+  fail-category:
+    description: Only gate on defects in these test categories (comma-separated). Empty means all.
+    default: ""
+  fail-on-flaky:
+    description: "Exit 2 (unstable) when flaky tests are found: true or false"
+    default: "false"
+  include-suspected:
+    description: "Also gate on defects that could not be re-verified: true or false"
+    default: "false"
+  infra:
+    description: "What an infrastructure problem does to the build: fail or warn"
+    default: fail
+  timeout:
+    description: Seconds before the run is cancelled and the job exits 4
+    default: "1800"
+  test-case-ids:
+    description: Comma-separated internal test case ids to run. Empty means all enabled tests.
+    default: ""
+  junit-path:
+    default: testpilot-junit.xml
+  json-path:
+    default: testpilot-report.json
+  upload-artifacts:
+    description: Upload the JUnit and JSON reports as a workflow artifact
+    default: "true"
+
+outputs:
+  exit-code:
+    description: The script's exit code (0 ok, 1 failed, 2 unstable, 3 infrastructure, 4 timeout, 5 cancelled)
+    value: ${{ steps.run.outputs.exit-code }}
+  run-id:
+    description: The TestPilot run id
+    value: ${{ steps.run.outputs.run-id }}
+  verdict:
+    description: passed, failed, partially_failed, infrastructure_error, timed_out or cancelled
+    value: ${{ steps.run.outputs.verdict }}
+  confirmed-defects:
+    value: ${{ steps.run.outputs.confirmed-defects }}
+  flaky:
+    value: ${{ steps.run.outputs.flaky }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      # Every input reaches the script through the environment, never by being pasted into the command line:
+      # that keeps the token out of the process list and out of shell parsing.
+      env:
+        TESTPILOT_TOKEN: ${{ inputs.token }}
+        TESTPILOT_URL: ${{ inputs.url }}
+        TESTPILOT_PROJECT: ${{ inputs.project }}
+        TP_FAIL_ON: ${{ inputs.fail-on }}
+        TP_FAIL_CATEGORY: ${{ inputs.fail-category }}
+        TP_FAIL_ON_FLAKY: ${{ inputs.fail-on-flaky }}
+        TP_INCLUDE_SUSPECTED: ${{ inputs.include-suspected }}
+        TP_INFRA: ${{ inputs.infra }}
+        TP_TIMEOUT: ${{ inputs.timeout }}
+        TP_TEST_CASE_IDS: ${{ inputs.test-case-ids }}
+        TP_JUNIT: ${{ inputs.junit-path }}
+        TP_JSON: ${{ inputs.json-path }}
+        TP_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        args=(run --fail-on "$TP_FAIL_ON" --infra "$TP_INFRA" --timeout "$TP_TIMEOUT" --junit "$TP_JUNIT" --json "$TP_JSON")
+        [ -n "$TP_FAIL_CATEGORY" ] && args+=(--fail-category "$TP_FAIL_CATEGORY")
+        [ -n "$TP_TEST_CASE_IDS" ] && args+=(--test-case-ids "$TP_TEST_CASE_IDS")
+        [ "$TP_FAIL_ON_FLAKY" = "true" ] && args+=(--fail-on-flaky)
+        [ "$TP_INCLUDE_SUSPECTED" = "true" ] && args+=(--include-suspected)
+        exec python3 "$TP_ACTION_PATH/../../../ci/testpilot.py" "${args[@]}"
+
+    - if: ${{ always() && inputs.upload-artifacts == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: testpilot-report
+        path: |
+          ${{ inputs.junit-path }}
+          ${{ inputs.json-path }}
+        if-no-files-found: ignore

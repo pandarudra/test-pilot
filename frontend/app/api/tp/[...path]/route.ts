@@ -11,7 +11,7 @@ const BACKEND = (process.env.BACKEND_URL ?? "http://127.0.0.1:8080").replace(/\/
 const ALLOWED_ROOTS = new Set(["api", "evidence"]);
 // Validators pass through both ways so the browser can revalidate screenshots with a 304 instead of re-downloading.
 const FORWARD = ["content-type", "accept", "if-none-match", "if-modified-since"];
-const PASS_THROUGH = ["content-type", "content-disposition", "cache-control", "x-accel-buffering", "etag", "last-modified", "vary"];
+const PASS_THROUGH = ["content-type", "retry-after", "content-disposition", "cache-control", "x-accel-buffering", "etag", "last-modified", "vary"];
 
 /** A hung API must not hold requests forever. Live progress streams stay open; PDF rendering is slow. */
 function timeoutFor(path: string[]) {
@@ -29,19 +29,34 @@ function signedHeader(userId: string, secret: string) {
 const problem = (status: number, detail: string) => Response.json({ detail }, { status });
 
 async function forward(request: Request, ctx: RouteContext<"/api/tp/[...path]">) {
-  await authReady();
-  const session = await getAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
-  if (!session) return problem(401, "Not signed in");
+  // CI: an API token (`Authorization: Bearer tp_...`) is passed to FastAPI untouched, and FastAPI authenticates it
+  // (hash check, scopes, expiry, rate limit). It is never combined with a signed user header.
+  const bearer = request.headers.get("authorization");
+  const viaToken = bearer?.startsWith("Bearer tp_") ?? false;
+
+  let session = null;
+  if (!viaToken) {
+    await authReady();
+    session = await getAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
+    if (!session) return problem(401, "Not signed in");
+  }
 
   const secret = process.env.INTERNAL_AUTH_SECRET;
-  if (!secret) return problem(500, "INTERNAL_AUTH_SECRET is not set in frontend/.env.local");
+  if (!viaToken && !secret) return problem(500, "INTERNAL_AUTH_SECRET is not set in frontend/.env.local");
 
   const { path } = await ctx.params;
   if (!ALLOWED_ROOTS.has(path[0]) || path.some((s) => s === ".." || s === "." || s.includes("/") || s.includes("\\"))) {
     return problem(404, "Not found");
   }
 
-  const headers = new Headers({ "x-testpilot-auth": signedHeader(session.user.id, secret) });
+  const headers = new Headers();
+  if (viaToken && bearer) {
+    headers.set("authorization", bearer);
+    const fwd = request.headers.get("x-forwarded-for"); // so failed-login throttling counts the real client (backend: TRUST_FORWARDED_FOR)
+    if (fwd) headers.set("x-forwarded-for", fwd);
+  } else if (session && secret) {
+    headers.set("x-testpilot-auth", signedHeader(session.user.id, secret));
+  }
   for (const h of FORWARD) {
     const v = request.headers.get(h);
     if (v) headers.set(h, v);

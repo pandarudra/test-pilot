@@ -16,10 +16,11 @@ export function RunsTable({ runs, reports = false, showProject = false }: { runs
         <tr key={r.id}>
           <td><Link href={`/runs/${r.id}`} className={`font-[480] ${link}`}>Run #{r.id}</Link></td>
           {showProject && <td><Link href={`/projects/${r.project_id}`} className={link}>{r.project_name}</Link></td>}
-          <td><Badge value={r.status} /></td>
+          <td><Badge value={r.verdict} /></td>
           <td className="tabular-nums">
             <span className="font-[480]">{r.passed}</span>/{r.total} passed
             {r.failed > 0 && <span className="font-[540]">, {r.failed} failed</span>}
+            {r.flaky > 0 && <span className="font-[320]">, {r.flaky} flaky</span>}
             {r.needs_review > 0 && <span className="font-[320]">, {r.needs_review} to answer</span>}
             {r.errored > 0 && <span className="font-[320]">, {r.errored} errors</span>}
           </td>

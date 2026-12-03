@@ -1,25 +1,18 @@
-"""SSRF protection for every URL TestPilot points a browser at.
+"""Up-front validation of every URL TestPilot is told to open.
 
-check_url() resolves the host and rejects anything that is not a public address.
-The resolved IP is handed to the browser (Chrome --host-resolver-rules) so a DNS
-rebinding answer at navigation time cannot swap in an internal address.
-
-ponytail: only the target host is pinned. Third-party subresources the page loads
-resolve normally inside Chrome; route the browser through an egress proxy that
-enforces the same rules if that matters for your deployment.
+This is the first of several layers, and it is not the one that enforces the policy. The decision logic lives in
+netpolicy.py; the layer that actually stops a hostile page is the egress proxy every browser connection goes through
+(egress_proxy.py), because only the proxy sees redirects, subresources, WebSockets and DNS answers at connection time.
+check_url() exists to refuse a bad target early with a clear message instead of a confusing browser error.
 """
 
-import asyncio
-import ipaddress
-import socket
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 from app.config import settings
+from app.security.netpolicy import EgressDenied, EgressPolicy, resolve_safely
 
 ALLOWED_SCHEMES = {"http", "https"}
-# Metadata endpoints that are not caught by is_link_local / is_private.
-_BLOCKED_HOSTS = {"metadata.google.internal", "metadata", "instance-data"}
 
 
 class UnsafeURLError(ValueError):
@@ -31,17 +24,6 @@ class Target:
     url: str
     host: str
     ip: str
-
-
-def _ip_allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_private: bool) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    # Never allowed, even for local development: link-local covers 169.254.169.254 (cloud metadata).
-    if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
-        return False
-    if ip.is_global:
-        return True
-    return allow_private and (ip.is_loopback or ip.is_private)
 
 
 def _parse(url: str):
@@ -60,23 +42,15 @@ async def check_url(url: str, allow_private: bool | None = None) -> Target:
     allow_private = settings.allow_private_targets if allow_private is None else allow_private
     parts = _parse(url)
     host = parts.hostname.lower()  # type: ignore[union-attr]
-    if host in _BLOCKED_HOSTS:
-        raise UnsafeURLError(f"Host '{host}' is blocked.")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise UnsafeURLError(f"Could not resolve host '{host}'.") from exc
-    ips = {info[4][0] for info in infos}
-    if not ips:
-        raise UnsafeURLError(f"Could not resolve host '{host}'.")
-    for raw in ips:
-        if not _ip_allowed(ipaddress.ip_address(raw.split("%")[0]), allow_private):
-            hint = "" if allow_private else " Set ALLOW_PRIVATE_TARGETS=true to test local sites."
-            raise UnsafeURLError(f"'{host}' resolves to a non-public address ({raw}).{hint}")
-    # Prefer IPv4 for the pin; any of them passed the check.
-    ip = min(ips, key=lambda a: ":" in a)
-    return Target(url=url.strip(), host=host, ip=ip)
+        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    except ValueError as exc:
+        raise UnsafeURLError("URL has an invalid port.") from exc
+    try:
+        ips = await resolve_safely(host, port, EgressPolicy(allow_private=allow_private))
+    except EgressDenied as exc:
+        raise UnsafeURLError(exc.detail if exc.code != "host_blocked" else f"Host '{host}' is blocked.") from exc
+    return Target(url=url.strip(), host=host, ip=ips[0])
 
 
 def normalize_url(url: str) -> str:
