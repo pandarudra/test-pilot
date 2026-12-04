@@ -54,9 +54,10 @@ export function LoginForm() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
+  // Waits for `busy` to clear: a disabled input cannot take focus back after a wrong code.
   useEffect(() => {
-    if (step === "code") codeRef.current?.focus();
-  }, [step]);
+    if (step === "code" && !busy) codeRef.current?.focus();
+  }, [step, busy]);
 
   async function sendCode(e?: React.FormEvent) {
     e?.preventDefault();
@@ -80,7 +81,6 @@ export function LoginForm() {
       setBusy(false);
       setCode("");
       setError(explain(error));
-      codeRef.current?.focus();
       return;
     }
     router.replace(next);
@@ -108,7 +108,7 @@ export function LoginForm() {
           </h1>
           <p className="rise mt-4 text-[15px] leading-[1.6] text-ink-soft [animation-delay:80ms]">
             {step === "email" ? (
-              "Enter your email and we will send you a six-digit code. That is all it takes, whether you are new or coming back."
+              "Enter your email and we will send you a six-digit code, whether you are new here or signing in again."
             ) : (
               <>
                 We sent a six-digit code to <span className="font-[500] text-ink">{email.trim().toLowerCase()}</span>. It works for ten minutes.
@@ -150,20 +150,36 @@ export function LoginForm() {
             <div className="mt-9 space-y-4">
               <label className="block">
                 <span className="mb-2 block text-[14px] font-[500]">Six-digit code</span>
-                <input
-                  ref={codeRef}
-                  value={code}
-                  onChange={(e) => onCode(e.target.value)}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]*"
-                  maxLength={6}
-                  placeholder="000000"
-                  disabled={busy}
-                  aria-invalid={!!error}
-                  aria-describedby={error ? "login-error" : undefined}
-                  className={`${field} text-center font-mono text-[26px] tracking-[0.5em] indent-[0.5em]`}
-                />
+                {/* One real input lies over six drawn boxes, so paste, SMS/email autofill, Backspace and screen readers work as normal. */}
+                <span className="group relative block">
+                  <input
+                    ref={codeRef}
+                    value={code}
+                    onChange={(e) => onCode(e.target.value)}
+                    // the caret stays at the end, which is the box that is highlighted
+                    onSelect={(e) => e.currentTarget.setSelectionRange(code.length, code.length)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]*"
+                    disabled={busy}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? "login-error" : undefined}
+                    className="peer absolute inset-0 z-10 size-full cursor-text text-[16px] opacity-0 disabled:cursor-default"
+                  />
+                  <span aria-hidden className="grid grid-cols-6 gap-2 transition-opacity peer-disabled:opacity-45">
+                    {Array.from({ length: 6 }, (_, i) => {
+                      const active = i === Math.min(code.length, 5);
+                      return (
+                        <span
+                          key={i}
+                          className={`grid h-14 place-items-center rounded-[10px] border bg-panel font-mono text-[24px] transition-[border-color,box-shadow] duration-150 ${error ? "border-[#d4553f]" : "border-hairline group-hover:border-ink-soft"} ${active ? "group-focus-within:border-ink group-focus-within:ring-1 group-focus-within:ring-ink" : ""}`}
+                        >
+                          {code[i] ?? (active && <span className="hidden h-6 w-px animate-pulse bg-ink group-focus-within:block motion-reduce:animate-none" />)}
+                        </span>
+                      );
+                    })}
+                  </span>
+                </span>
               </label>
               {error && (
                 <p id="login-error" role="alert" className="text-[14px] text-[#d4553f]">
@@ -200,7 +216,7 @@ export function LoginForm() {
         <Horizon seed={11} glow={0.75} className="absolute inset-0" />
         <div className="absolute inset-0 bg-gradient-to-b from-[#080c1a]/65 via-[#080c1a]/15 to-transparent" />
         <p className="absolute inset-x-12 top-1/3 max-w-[16ch] text-[clamp(32px,3.6vw,52px)] leading-[1.05] font-[300] tracking-[-0.045em] text-balance [text-shadow:0_2px_36px_rgba(8,12,26,0.6)]">
-          A pass means the browser checked it.
+          Every pass is backed by a check that ran in the browser.
         </p>
       </aside>
     </main>

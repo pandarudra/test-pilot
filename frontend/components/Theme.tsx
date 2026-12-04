@@ -49,32 +49,33 @@ export function ThemeSync() {
   return null;
 }
 
-const ORDER: ThemeChoice[] = ["system", "light", "dark"];
-
-export function ThemeToggle({ className = "" }: { className?: string }) {
-  const choice = useTheme((s) => s.choice);
-  const setChoice = useTheme((s) => s.setChoice);
-  return (
-    <div role="group" aria-label="Color theme" className={`inline-flex rounded-full border border-hairline p-0.5 ${className}`}>
-      {ORDER.map((c) => (
-        <button
-          key={c}
-          aria-pressed={choice === c}
-          onClick={() => setChoice(c)}
-          className="caption min-h-8 rounded-full px-3 text-ink-soft transition-colors duration-150 hover:text-ink aria-pressed:bg-ink aria-pressed:text-canvas"
-        >
-          {c}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 const CHOICES: { value: ThemeChoice; label: string; Icon: typeof Sun }[] = [
   { value: "system", label: "System", Icon: Monitor },
   { value: "light", label: "Light", Icon: Sun },
   { value: "dark", label: "Dark", Icon: Moon },
 ];
+
+/** Compact icon-only theme switch. Styled for dark surfaces (the landing footer is dark in both themes). */
+export function ThemeToggle({ className = "" }: { className?: string }) {
+  const choice = useTheme((s) => s.choice);
+  const setChoice = useTheme((s) => s.setChoice);
+  return (
+    <div role="group" aria-label="Color theme" className={`inline-flex gap-0.5 rounded-full border border-white/15 p-0.5 ${className}`}>
+      {CHOICES.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          aria-pressed={choice === value}
+          aria-label={`${label} theme`}
+          title={`${label} theme`}
+          onClick={() => setChoice(value)}
+          className="grid size-11 place-items-center rounded-full text-white/65 transition-colors duration-150 hover:bg-white/10 hover:text-white aria-pressed:bg-white aria-pressed:text-[#0d0d0d] sm:size-10"
+        >
+          <Icon className="size-4" strokeWidth={1.7} aria-hidden />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** Three-way theme picker with icons, for menus. */
 export function ThemePicker() {

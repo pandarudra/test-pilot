@@ -26,7 +26,7 @@ export default function DashboardPage() {
       {loading && <Loading />}
       {data && data.projects === 0 && (
         <Empty title="Give TestPilot a website" action={<ButtonLink href="/projects/new">Create your first project</ButtonLink>}>
-          It explores the site in a real browser, works out what to test, runs the tests and reports what is broken, with screenshots and logs as proof.
+          It explores the site in a real browser, works out what to test, runs the tests and reports what is broken, with screenshots and logs.
         </Empty>
       )}
       {data && data.projects > 0 && (

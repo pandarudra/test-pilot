@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui";
 export default function BugsPage() {
   return (
     <>
-      <PageHeader label="Triage" title="Bugs" lead="Every failed check across all projects, grouped so one problem is one bug." />
+      <PageHeader label="Triage" title="Bugs" lead="Failed checks from all projects, with each underlying problem listed as one bug." />
       <BugsList />
     </>
   );

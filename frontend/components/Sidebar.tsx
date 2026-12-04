@@ -43,9 +43,7 @@ const R = {
   grid: "in-data-[nav=collapsed]:lg:grid",
   center: "in-data-[nav=collapsed]:lg:justify-center",
   px0: "in-data-[nav=collapsed]:lg:px-0",
-  col: "in-data-[nav=collapsed]:lg:flex-col",
   gap2: "in-data-[nav=collapsed]:lg:gap-2",
-  gap4: "in-data-[nav=collapsed]:lg:gap-4",
   mb6: "in-data-[nav=collapsed]:lg:mb-6",
   mxAuto: "in-data-[nav=collapsed]:lg:mx-auto",
   size10: "in-data-[nav=collapsed]:lg:size-10",
@@ -318,32 +316,39 @@ export function Sidebar({ path }: { path: string | null }) {
           className={cx(
             "mb-8 hidden items-center justify-between gap-2 px-2 lg:flex",
             R.mb6,
-            R.col,
-            R.gap4,
+            R.center,
             R.px0,
           )}
         >
-          <Wordmark />
+          <span className={R.hidden}>
+            <Wordmark />
+          </span>
+          {/* Collapsed, this one button is the logo and turns into the expand icon on hover or keyboard focus. */}
           <button
             onClick={() => setCollapsed(!collapsed)}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             aria-pressed={collapsed}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors hover:bg-surface-soft hover:text-ink"
-          >
-            {collapsed ? (
-              <PanelLeftOpen
-                className="size-[18px]"
-                strokeWidth={1.6}
-                aria-hidden
-              />
-            ) : (
-              <PanelLeftClose
-                className="size-[18px]"
-                strokeWidth={1.6}
-                aria-hidden
-              />
+            className={cx(
+              "group grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors hover:bg-surface-soft hover:text-ink",
+              R.size10,
             )}
+          >
+            <PanelLeftClose
+              className={cx("size-[18px]", R.hidden)}
+              strokeWidth={1.6}
+              aria-hidden
+            />
+            <span className={cx("hidden place-items-center", R.grid)}>
+              <span className="grid transition-opacity duration-150 [grid-area:1/1] group-hover:opacity-0 group-focus-visible:opacity-0">
+                <LogoMark />
+              </span>
+              <PanelLeftOpen
+                className="size-[18px] place-self-center opacity-0 transition-opacity duration-150 [grid-area:1/1] group-hover:opacity-100 group-focus-visible:opacity-100"
+                strokeWidth={1.6}
+                aria-hidden
+              />
+            </span>
           </button>
         </div>
 
