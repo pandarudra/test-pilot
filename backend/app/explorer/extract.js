@@ -53,7 +53,7 @@
   const headings = Array.from(document.querySelectorAll("h1,h2,h3")).slice(0, MAX)
     .map((h) => ({ level: Number(h.tagName[1]), text: clean(h.innerText) })).filter((h) => h.text);
 
-  const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 200).map((a) => ({
+  const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 1000).map((a) => ({
     href: a.href, text: clean(a.innerText || a.getAttribute("aria-label") || "", 120),
     selector: selectorFor(a), visible: visible(a),
     in_nav: !!a.closest("nav,header,[role=navigation]"),
@@ -75,7 +75,7 @@
     .slice(0, MAX).map((b) => ({
       selector: selectorFor(b), text: clean(b.innerText || b.value || b.getAttribute("aria-label"), 80),
       type: (b.getAttribute("type") || "button").toLowerCase(), disabled: !!b.disabled,
-      visible: visible(b), in_form: !!b.closest("form"),
+      visible: visible(b), in_form: !!b.closest("form"), in_nav: !!b.closest("nav,header,aside,[role=navigation],[role=menu],[role=menubar],[role=tablist]"),
     }));
 
   const inputs = Array.from(document.querySelectorAll(FIELD_SEL)).filter((el) => !el.closest("form"))

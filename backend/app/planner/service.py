@@ -17,7 +17,7 @@ CAPABILITIES = {
 def _row(project_id: int, key: str, test: PlannedTest, page_id: int, source: str) -> TestCase:
     caps = CAPABILITIES.get(test.category, ["navigate", "interact", "evaluate"])
     # Tests that submit real data stay off until a human enables them.
-    enabled = not any("Submits real data" in p for p in test.preconditions)
+    enabled = not any("Submits real data" in p or p == rules.ACTS_ON_ACCOUNT for p in test.preconditions)
     return TestCase(
         project_id=project_id,
         page_id=page_id,
@@ -55,9 +55,12 @@ async def generate_tests(db: AsyncSession, project: Project, use_ai: bool, repla
         except (ValueError, KeyError):
             continue  # a journey recorded under an older schema is skipped, not fatal
     ai_error, ai_rejected, ai_count = None, 0, 0
-    if use_ai:
+    public = [p for p in pages if not (p.counts or {}).get("authenticated")]  # signed-in pages never reach the AI
+    if use_ai and not public:
+        ai_error = "Every discovered page is behind your login, and those are not sent to the AI model."
+    elif use_ai:
         try:
-            accepted, rejected = await ai.plan_with_ai(pages, project.base_url)
+            accepted, rejected = await ai.plan_with_ai(public, project.base_url)
             planned += [(t, pid, "ai") for t, pid in accepted]
             ai_count, ai_rejected = len(accepted), len(rejected)
             if rejected and not accepted:

@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci-verify/**"]
   pull_request:
+  schedule:
+    - cron: "17 4 * * 1" # weekly: new advisories appear without a code change
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,6 +35,12 @@ jobs:
         run: npm install -g agent-browser@0.45.0 # the version the adapter is tested against
       - run: uv sync --frozen
       - run: uv run ruff check .
+      - name: Allow unprivileged user namespaces (the browser sandbox needs them; Ubuntu 24.04 restricts them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The browser sandbox must really work here (its tests would otherwise skip)
+        env:
+          INTERNAL_AUTH_SECRET: ci-only
+        run: uv run python -c "import asyncio; from app.security import sandbox as s; st = asyncio.run(s.status()); print(st); raise SystemExit(0 if st.available else 1)"
       - name: Migrations apply, match the models, and roll back
         env:
           DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/migrate.db
@@ -41,10 +50,35 @@ jobs:
           uv run alembic check
           uv run alembic downgrade base
           uv run alembic upgrade head
-      - name: SSRF regression tests (policy, proxy, real browser against a hostile page)
-        run: uv run pytest tests/test_egress.py tests/test_egress_browser.py -q
+      - name: SSRF and isolation regression tests (policy, proxy, sandbox, real browser against a hostile page)
+        run: uv run pytest tests/test_egress.py tests/test_egress_browser.py tests/test_sandbox.py -q -rs
       - name: All tests
-        run: uv run pytest tests -q
+        env:
+          BROWSER_SANDBOX: required
+        run: uv run pytest tests -q -rs
+
+  # Policy (docs/CI_INTEGRATION.md): any known vulnerability in a locked Python package fails; in npm, high or critical
+  # in a production dependency fails, everything else is reported. Exceptions are listed here with a reason and a date.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Python (locked versions, runtime and dev)
+        working-directory: backend
+        run: |
+          uv export --frozen --all-groups --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --disable-pip
+      - name: npm production dependencies (fails on high or critical)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm, everything (report only)
+        working-directory: frontend
+        run: npm audit || true
 
   frontend:
     runs-on: ubuntu-latest

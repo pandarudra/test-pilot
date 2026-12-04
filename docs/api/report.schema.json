@@ -326,6 +326,19 @@
           "title": "Filtering Proxy",
           "type": "boolean"
         },
+        "os_isolated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The browser had no network of its own but the proxy (Linux namespaces). null = not recorded",
+          "title": "Os Isolated"
+        },
         "private_targets_allowed": {
           "description": "True only in local development (ALLOW_PRIVATE_TARGETS)",
           "title": "Private Targets Allowed",

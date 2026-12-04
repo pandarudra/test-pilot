@@ -1,0 +1,114 @@
+# Runs the TestPilot composite action for real, on GitHub's runner, against a TestPilot started inside the job
+# (temporary SQLite, the bundled fixture site, no secrets of yours). It proves the exit codes the CI docs promise.
+name: Action end-to-end
+
+on:
+  push:
+    branches: ["ci-verify/**"]
+  pull_request:
+    paths: [".github/actions/**", "ci/**", ".github/workflows/action-e2e.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: sqlite+aiosqlite:////tmp/e2e/ci.db
+      STORAGE_DIR: /tmp/e2e/storage
+      INTERNAL_AUTH_SECRET: e2e-only-not-a-secret
+      ALLOW_PRIVATE_TARGETS: "true" # the fixture site is on this runner's loopback
+      BROWSER_SANDBOX: required
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g agent-browser@0.45.0
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Start TestPilot and the fixture site
+        working-directory: backend
+        run: |
+          mkdir -p /tmp/e2e
+          uv sync --frozen
+          uv run alembic upgrade head
+          nohup uv run uvicorn app.main:app --host 127.0.0.1 --port 8080 > /tmp/e2e/api.log 2>&1 &
+          nohup uv run python tests/fixture_server.py 8765 > /tmp/e2e/site.log 2>&1 &
+          for _ in $(seq 60); do curl -fs http://127.0.0.1:8080/health && curl -fs http://127.0.0.1:8765/ > /dev/null && exit 0; sleep 1; done
+          cat /tmp/e2e/api.log; exit 1
+      - name: Seed projects and tokens
+        id: seed
+        working-directory: backend
+        run: uv run python -m tests.gha_setup http://127.0.0.1:8080 http://127.0.0.1:8765 /tmp/e2e
+
+      - id: pass
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.passing }}", token: "${{ env.TOKEN_PASSING }}", artifact-name: report-pass, junit-path: pass.xml, json-path: pass.json }
+      - id: defect
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.broken }}", token: "${{ env.TOKEN_BROKEN }}", artifact-name: report-defect, junit-path: defect.xml, json-path: defect.json }
+      - id: flaky
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.flaky }}", token: "${{ env.TOKEN_FLAKY }}", fail-on-flaky: "true", artifact-name: report-flaky, junit-path: flaky.xml, json-path: flaky.json }
+      - id: wrong_project # a token limited to one project, pointed at another tenant's project
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.other }}", token: "${{ env.TOKEN_PASSING }}", upload-artifacts: "false" }
+      - id: revoked
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.passing }}", token: "${{ env.TOKEN_REVOKED }}", upload-artifacts: "false" }
+      - id: invalid
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.passing }}", token: "tp_000000000000_not-a-real-token", upload-artifacts: "false" }
+      - id: unreachable
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:9", project: "${{ steps.seed.outputs.passing }}", token: "${{ env.TOKEN_PASSING }}", upload-artifacts: "false" }
+      - id: timeout
+        continue-on-error: true
+        uses: ./.github/actions/testpilot
+        with: { url: "http://127.0.0.1:8080", project: "${{ steps.seed.outputs.slow }}", token: "${{ env.TOKEN_SLOW }}", timeout: "3", artifact-name: report-timeout, junit-path: timeout.xml, json-path: timeout.json }
+
+      - name: Cancellation by someone else exits 5
+        id: cancel
+        run: |
+          set +e
+          TESTPILOT_TOKEN="$TOKEN_SLOW" python3 ci/testpilot.py run --url http://127.0.0.1:8080 --project "${{ steps.seed.outputs.slow }}" --poll 1 --junit cancel.xml --json cancel.json > cancel.log 2>&1 &
+          pid=$!
+          id=""
+          for _ in $(seq 60); do id=$(grep -oP 'TestPilot run \K[0-9]+' cancel.log) && break; sleep 0.5; done
+          sleep 3
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN_SLOW" "http://127.0.0.1:8080/api/runs/$id/cancel" > /dev/null
+          wait $pid
+          code=$?
+          cat cancel.log
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+          if grep -qF "$TOKEN_SLOW" cancel.log; then echo "::error::the token was printed"; exit 1; fi
+
+      - name: Every outcome gave the promised exit code
+        env:
+          GOT: >-
+            pass=${{ steps.pass.outputs.exit-code }} defect=${{ steps.defect.outputs.exit-code }} flaky=${{ steps.flaky.outputs.exit-code }}
+            wrong_project=${{ steps.wrong_project.outputs.exit-code }} revoked=${{ steps.revoked.outputs.exit-code }}
+            invalid=${{ steps.invalid.outputs.exit-code }} unreachable=${{ steps.unreachable.outputs.exit-code }}
+            timeout=${{ steps.timeout.outputs.exit-code }} cancel=${{ steps.cancel.outputs.exit-code }}
+          OUTCOMES: >-
+            ${{ steps.defect.outcome }} ${{ steps.flaky.outcome }} ${{ steps.wrong_project.outcome }} ${{ steps.revoked.outcome }}
+            ${{ steps.invalid.outcome }} ${{ steps.unreachable.outcome }} ${{ steps.timeout.outcome }}
+        run: |
+          want="pass=0 defect=1 flaky=2 wrong_project=3 revoked=3 invalid=3 unreachable=3 timeout=4 cancel=5"
+          echo "want: $want"; echo "got:  $GOT"
+          [ "$GOT" = "$want" ]
+          [ "$OUTCOMES" = "failure failure failure failure failure failure failure" ]
+          test -s pass.xml && test -s defect.json && grep -q '"classification": "confirmed"' defect.json
+
+      - if: failure()
+        run: cat /tmp/e2e/api.log

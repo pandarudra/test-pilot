@@ -124,3 +124,24 @@ Action outputs: `exit-code`, `run-id`, `verdict`, `confirmed-defects`, `flaky`. 
 Verified locally (`backend/tests/test_ci_cli.py`): the policy function for every exit code, and the CLI against a real TestPilot server and real Chrome: exit 0, 1 (confirmed defect), 2 (flaky with `--fail-on-flaky`), 3 (broken browser, bad token), 4 (timeout, run cancelled on the server), 5 (cancelled by another user and by SIGTERM), 409 when busy, and a check that the token never appears in output. Also through the Next.js gateway with a token created in the UI.
 
 **Not verified:** the workflow and composite action have not been executed on GitHub's runners (no GitHub access from the development environment); the YAML parses and the same CLI the action calls is what was tested. Run the example once on a throwaway branch before relying on it.
+
+## The repository's own workflows
+
+| Workflow | Runs on | What |
+|---|---|---|
+| `ci.yml` | `main`, pull requests, `ci-verify/**`, weekly, manual | ruff, migrations up/check/down/up, sandbox availability, SSRF and isolation tests, all tests with `BROWSER_SANDBOX=required`, dependency audit, eslint, tsc |
+| `action-e2e.yml` | `ci-verify/**`, pull requests touching the action or CLI, manual | starts TestPilot inside the job and calls the composite action for exit codes 0, 1, 2, 3 (wrong project, revoked token, invalid token, unreachable server), 4 and 5; checks reports and that the token is not printed |
+
+When a job calls the action more than once, give each call its own `artifact-name`.
+
+To make TestPilot a merge gate: add the workflow from `docs/examples/github-actions-testpilot.yml`, then in GitHub branch protection require its `testpilot` job. TestPilot does not change repository settings.
+
+## Dependency audit
+
+| Set | Tool | Fails the build on |
+|---|---|---|
+| Python, locked runtime and dev packages | `pip-audit` over `uv export --frozen` | any known vulnerability (it has no reliable severity) |
+| npm production dependencies | `npm audit --omit=dev --audit-level=high` | high or critical |
+| npm, everything | `npm audit` | nothing; the report is in the log |
+
+An accepted exception is added to the workflow (`pip-audit --ignore-vuln <id>`, or an `overrides` entry in `package.json`) with a comment giving the reason and a review date.

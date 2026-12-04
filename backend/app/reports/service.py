@@ -9,7 +9,8 @@ from sqlalchemy.orm import selectinload
 
 from app.browser import open_session
 from app.config import settings
-from app.models import Bug, BugStatus, Project, TestRun
+from app.models import Bug, BugStatus, Project, TestCase, TestRun
+from app.reports import playwright
 from app.storage import new_path
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=select_autoescape(["j2", "html"]))
@@ -36,10 +37,13 @@ async def render_html(db: AsyncSession, run_id: int) -> str:
     bugs = [b for b in bugs if b.status not in (BugStatus.needs_review, BugStatus.ignored)]
     images = {b.screenshot_path: _data_uri(b.screenshot_path) for b in (bugs + questions)[:MAX_IMAGES] if b.screenshot_path}
     done = run.passed + run.failed
+    ids = [e.test_case_id for e in run.executions if e.test_case_id]
+    cases = list(await db.scalars(select(TestCase).where(TestCase.id.in_(ids)).order_by(TestCase.id))) if ids else []
     return _env.get_template("report.html.j2").render(
         project=project,
         run=run,
         executions=run.executions,
+        playwright=playwright.spec(cases, project.base_url, f"{project.name}: run {run.id}") if cases else "",
         bugs=bugs,
         questions=questions,
         images=images,
@@ -56,6 +60,6 @@ async def render_pdf(db: AsyncSession, run_id: int) -> Path:
     pdf_path, _ = new_path("reports", f"run-{run_id}.pdf")
     html_path.write_text(html)
     async with open_session("report") as browser:
-        await browser.navigate(html_path.as_uri())
+        await browser.open_document(html_path.resolve())
         await browser.pdf(str(pdf_path))
     return pdf_path

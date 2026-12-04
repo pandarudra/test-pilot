@@ -184,3 +184,11 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Site map: elbow connectors, and each newly found page slides into place. */
+.tree { margin-left: 0.35rem; border-left: 1px solid rgb(255 255 255 / 0.16); }
+.tree > .tree-node { position: relative; padding-left: 1.1rem; animation: tree-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.tree > .tree-node::before { content: ""; position: absolute; top: 0.8rem; left: 0; width: 0.8rem; border-top: 1px solid rgb(255 255 255 / 0.16); }
+.tree > .tree-node:last-child::after { content: ""; position: absolute; top: calc(0.8rem + 1px); bottom: 0; left: -1px; border-left: 1px solid var(--terminal); }
+@keyframes tree-in { from { opacity: 0; transform: translateX(-10px); } }
+@media (prefers-reduced-motion: reduce) { .tree > .tree-node { animation: none; } }

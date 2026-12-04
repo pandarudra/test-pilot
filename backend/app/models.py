@@ -227,6 +227,7 @@ class TestRun(_Job, Base):
     errored: Mapped[int] = mapped_column(Integer, default=0)
     needs_review: Mapped[int] = mapped_column(Integer, default=0)
     flaky: Mapped[int] = mapped_column(Integer, default=0)
+    os_isolated: Mapped[bool | None] = mapped_column(nullable=True)  # was the browser in the OS sandbox? null = not recorded
     current_test: Mapped[str] = mapped_column(String(300), default="")
     current_url: Mapped[str] = mapped_column(String(2048), default="")
     last_screenshot: Mapped[str | None] = mapped_column(String(500), nullable=True)

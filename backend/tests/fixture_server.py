@@ -30,7 +30,27 @@ def dynamic(path: str) -> str | None:
         script = ("<script>out.textContent='cookie='+(document.cookie.includes('tp_session')?'present':'absent')"
                   "+' cart='+(localStorage.getItem('cart')?'present':'absent')</script>")
         return _PAGE.format(t="Who am I", body="", script=script)
+    if path == "/slow-app.html":  # a single-page app: the load event fires on a spinner, the app is drawn later
+        return ("<!doctype html><title></title><div id=root><p>Preparing your workspace</p></div><script>setTimeout(() => {"
+                "document.title = 'Workspace'; root.innerHTML = '<nav><a href=/index.html>Cases</a></nav><h1>Workspace</h1>'"
+                "}, 3000)</script>")
     return None
+
+
+# A login-protected area, for the saved-login tests: the cookie is HttpOnly (scripts cannot read it) and every private
+# page redirects to the sign-in page without it.
+AUTH_COOKIE = "tp_auth"
+AUTH_VALUE = "canary-session-7f3a9c1e5b2d"  # the secret the redaction tests grep every output for
+_SIGNIN = ("<!doctype html><title>Sign in</title><h1>Sign in</h1><form action=/do-signin method=get>"
+           "<label>Email <input type=email name=email required></label> <label>Password <input type=password name=password required></label>"
+           " <button type=submit>Sign in</button></form>")
+_NAV = "<nav><a href=/private/home.html>Home</a> <a href=/private/settings/profile.html>Profile</a></nav>"
+PRIVATE = {
+    "/private/home.html": "<!doctype html><title>My dashboard</title>" + _NAV + "<h1>Welcome back</h1><a href=/private/settings/billing.html>Billing</a><button type=button>Archive everything</button>"
+                           "<script>localStorage.setItem('api_key', '" + AUTH_VALUE + "')</script>",
+    "/private/settings/profile.html": "<!doctype html><title>Profile</title>" + _NAV + "<h1>Profile</h1>",
+    "/private/settings/billing.html": "<!doctype html><title>Billing</title>" + _NAV + "<h1>Billing</h1><script>console.error('billing failed for ' + (localStorage.getItem('api_key') || 'nobody'))</script>",
+}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -46,7 +66,20 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        page = dynamic(self.path.split("?")[0])
+        route = self.path.split("?")[0]
+        if route == "/do-signin":
+            self.send_response(302)
+            self.send_header("Set-Cookie", f"{AUTH_COOKIE}={AUTH_VALUE}; Path=/; HttpOnly")
+            self.send_header("Location", "/private/home.html")
+            self.end_headers()
+            return
+        if route in PRIVATE and f"{AUTH_COOKIE}={AUTH_VALUE}" not in self.headers.get("Cookie", ""):
+            self.send_response(302)
+            self.send_header("Location", "/signin.html")
+            self.end_headers()
+            return
+        private = PRIVATE.get(route) or (_SIGNIN if route == "/signin.html" else None)
+        page = private or dynamic(route)
         if page is not None:
             body = page.encode()
             self.send_response(200)

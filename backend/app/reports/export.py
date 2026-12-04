@@ -126,7 +126,7 @@ def build_report(run: TestRun, project: Project, tests: dict[int, TestCase], bug
         ),
         environment=S.Environment(
             browser=S.Browser(engine=settings.browser_engine), flake_retries=settings.flake_retries,
-            egress=S.Egress(filtering_proxy=True, private_targets_allowed=settings.allow_private_targets,
+            egress=S.Egress(filtering_proxy=True, os_isolated=run.os_isolated, private_targets_allowed=settings.allow_private_targets,
                             websockets_allowed=settings.egress_allow_websockets),
         ),
         summary=S.Summary(

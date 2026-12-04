@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import load_only
 
-from app import jobs
+from app import jobs, login_session
 from app.api.deps import (
     DB,
     Paging,
@@ -152,6 +152,8 @@ async def delete_project(project_id: str, db: DB, user: User):
     await db.execute(delete(ApiToken).where(ApiToken.project_id == project.id))  # tokens bound to it die with it, on SQLite too
     await db.delete(project)
     await db.commit()
+    await login_session.close(project.public_id)
+    login_session.forget(project.public_id)
 
 
 # ---------- explorations ----------

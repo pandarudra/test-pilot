@@ -40,6 +40,7 @@ class Browser(Strict):
 
 class Egress(Strict):
     filtering_proxy: bool = Field(description="Every browser connection went through the egress filtering proxy")
+    os_isolated: bool | None = Field(default=None, description="The browser had no network of its own but the proxy (Linux namespaces). null = not recorded")
     private_targets_allowed: bool = Field(description="True only in local development (ALLOW_PRIVATE_TARGETS)")
     websockets_allowed: bool
 

@@ -277,7 +277,7 @@ async def test_chrome_is_configured_to_have_no_other_way_out(strict):
         async with AgentBrowserSession(allow_exact=frozenset({("127.0.0.1", site.port)})) as b:
             await b.navigate(f"http://127.0.0.1:{site.port}/")
             assert b.proxy is not None
-            args = _chrome_args(f"--proxy-server={b.proxy.url}")
+            args = _chrome_args(f"--proxy-server={b._proxy_url}")  # the sandbox relay, or the host proxy when unsandboxed
             for flag in ("--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--disable-quic",
                          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"):
                 assert flag in args, flag

@@ -20,6 +20,8 @@ export function ProjectHeader() {
     { href: `${base}/tests`, label: "Test cases", count: data?.test_cases },
     { href: `${base}/runs`, label: "Runs", count: data?.runs },
     { href: `${base}/bugs`, label: "Bugs", count: data?.open_bugs },
+    { href: `${base}/analytics`, label: "Analytics" },
+    { href: `${base}/login`, label: "Login" },
   ];
 
   async function remove() {

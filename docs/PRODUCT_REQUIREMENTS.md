@@ -87,5 +87,29 @@ Honesty constraints that are requirements, not footnotes:
 ### 3.7 UI (no placeholder controls)
 Every control does something; every list has loading, empty, error and partial states. Areas: dashboard, projects/environments, application explorer, test studio, live run, reports (executive summary, per-domain findings, evidence, history), settings. Verified by driving the UI in a real browser for every milestone that touches it.
 
+## 3.8 Product expansion (brief of 2026-12-04)
+
+Requested after M2. None of these is implemented unless [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) says so. Design: [POST_M2_ARCHITECTURE.md](POST_M2_ARCHITECTURE.md).
+
+| ID | Requirement | Acceptance (a named test or real-browser check) | Phase |
+|---|---|---|---|
+| REQ-SEC-T2B | Browser cannot reach anything but the filtering proxy, at OS level, with resource limits; fails closed | `test_sandbox.py`; the same on each deployment | A |
+| REQ-CI-1 | The GitHub action verified on GitHub's runners; dependency audit with a written policy | `action-e2e.yml` run; `audit` job | A |
+| REQ-VLT-1 | Credentials (password, API key, bearer, OAuth tokens, custom headers) per environment and role; encrypted with a key kept outside the database; rotation, versions, revocation, expiry, access audit | unit, API, cross-project, canary-secret tests | B |
+| REQ-VLT-2 | No secret in API responses, logs, step results, screenshots where avoidable, reports, exports, prompts or generated code | canary-secret grep over every output | B |
+| REQ-VLT-3 | Authentication profiles with a required authenticated-state assertion; reusable state per role with no leakage between roles; re-login on expiry | real-browser tests on a fixture login | B |
+| REQ-TM-1 | Module, submodule, feature; manual and automated cases with the full field set, test types, automation status, history | API and UI tests; existing cases migrate unchanged | C |
+| REQ-TM-2 | Suites; AI generation with traceable source, duplicate check and review before entering the library | tests | C |
+| REQ-EXD-1 | Immutable attempts with evidence; statuses passed, failed, flaky, needs review, skipped, infrastructure error, timed out, cancelled, incomplete | tests | D |
+| REQ-EXD-2 | Defect register with lifecycle, history, retest, links to cases and attempts; infrastructure failures never become defects | tests | D |
+| REQ-XLS-1 | Real `.xlsx`: ten sheets, formulas, charts from real data, validation, filters, formula-injection safe, scoped exports | workbook parsed in tests; opened in LibreOffice or Excel | E |
+| REQ-ANA-1 | One metrics layer for UI, Excel and PDF; server-side aggregation; filters; drill-down; release assessment from explicit policies | aggregation tests; real-browser check | F |
+| REQ-PDF-1 | Executive, execution, module, defect, regression, release and date-range reports from real data | tests; visual check | F |
+| REQ-PW-1 | Generate Playwright TypeScript with environment-based configuration, no secrets, only supported assertions | generated code runs against the fixture site | G |
+| REQ-PW-2 | Import and run developer scripts only in the isolated worker, with the same network policy; results in the shared execution model; versioned, never silently overwritten | hostile-script tests (SSRF, filesystem, resources) | G |
+| REQ-CI-2 | PR gate, post-deploy verification, scheduled regression with per-project policies | end-to-end runs | H |
+
+Update 2026-12-04: parts of REQ-XLS-1, REQ-ANA-1 and REQ-PW-1, and a single saved login per project (not the REQ-VLT vault), are built; see [LOGIN_AND_EXPORTS.md](LOGIN_AND_EXPORTS.md).
+
 ## 4. Release gates
 As in the brief §14, tracked in [QA_COVERAGE_MATRIX.md §3](QA_COVERAGE_MATRIX.md). Recall figures are only quoted from held-out apps (M7); until then the 14/14 benchmark number is called what it is: a regression guard on a self-authored site.

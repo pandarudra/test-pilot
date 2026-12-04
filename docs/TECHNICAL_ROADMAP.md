@@ -4,7 +4,26 @@ Written 2026-12-03 from the audit in [CURRENT_ARCHITECTURE.md](CURRENT_ARCHITECT
 
 Constraints that shape the plan (from the project's environment): low local disk (≈11 GB free, 98 % used), hosted Postgres (Supabase), LLM through any OpenAI-compatible endpoint (Gemini or NVIDIA), no Docker/Redis. New services and dependencies are avoided unless a milestone names a reason.
 
-## Order and rationale
+## Current plan (2026-12-04): product expansion
+
+The product-expansion brief replaces the numbering from M3 on. One phase at a time, each with tests, migrations, docs and a working UI. Design and file map: [POST_M2_ARCHITECTURE.md](POST_M2_ARCHITECTURE.md).
+
+| Phase | Milestone | Content | Depends on | State |
+|---|---|---|---|---|
+| **A** | M2 closure | audit; OS isolation (T2b); GitHub verification; dependency audit; commit | M2 | see IMPLEMENTATION_STATUS |
+| **B** | M3 | credential vault, authentication profiles, persistent audit log | A | not started |
+| **C** | M4 | modules and features, test case management, suites, AI review queue | B (roles) | not started |
+| **D** | M5 | immutable attempts, evidence, defect register | C | not started |
+| **E** | M6 | Excel workbook and the shared metrics layer | D | not started |
+| **F** | M7, M8 | analytics dashboard, PDF reports | E | not started |
+| **G** | M9 | Playwright interoperability and Code Studio | A, D | not started |
+| **H** | CI/CD | PR gate, post-deploy checks, scheduled regression | A, D | not started |
+
+On 2026-12-04 the owner asked for login testing, Excel, analytics and Playwright export first: see [LOGIN_AND_EXPORTS.md](LOGIN_AND_EXPORTS.md) for what of B, E, F and G now exists. The rest of those phases is unchanged.
+
+Backlog from the earlier plan, not in this brief and not scheduled: passive analysis engines, visual regression, journeys v2 and agent budgets, held-out benchmark suite, cross-browser, teams/RBAC with a worker queue and object storage. The sections below for M4 to M10 describe that backlog under its **old** numbers.
+
+## Earlier order and rationale (before 2026-12-04)
 
 | M | Name | Why here | Depends on |
 |---|---|---|---|
@@ -71,7 +90,7 @@ Constraints that shape the plan (from the project's environment): low local disk
 - **Structured audit events** for egress, tokens and exports (`testpilot.audit`), and **rate limiting** (failed token attempts per address, requests per token).
 
 **Not delivered (explicit).**
-1. **OS/container egress isolation (T2b).** Documented with concrete firewall guidance; not built, not verifiable here. **Multi-tenant release remains blocked** until it is deployed and tested.
+1. **OS/container egress isolation (T2b).** Not delivered in M2. *Built in phase A (2026-12-04); still blocks multi-tenant release until verified on a deployment.*
 2. **Audit log table.** Events go to the log stream; a persistent table moves to M10 with teams.
 3. **Organisation-scoped tokens.** There is no organisation entity yet; "all my projects" tokens are the closest. Real org scope arrives with teams (M8/M10).
 4. **Rate limiter is per process** (correct for one API instance); a shared store arrives with the M10 work queue.
@@ -80,7 +99,7 @@ Constraints that shape the plan (from the project's environment): low local disk
 
 Acceptance, as achieved: hostile-site test passes (zero connections reach the forbidden listener, mutation-checked); a token for project A cannot read project B; JUnit validates against the Jenkins and Surefire schemas; CI exit codes verified against a real server and Chrome.
 
-## M3. Test management and the vault
+## Earlier M3. Test management and the vault (now phases B and C)
 
 - Tables: `environments`, `auth_profiles` (+ encrypted `secrets`), `test_suites`, `test_case_versions`, `approvals`; `test_cases` gains `owner`, `tags`, `kind` (`automated`|`manual`), `approved_by`. Run config (browser, viewport, environment, suite) stored on the run.
 - Secrets encrypted at rest with an app key (AES-GCM via `cryptography`, the only new dependency), referenced in steps as `{{secret:name}}`, resolved only inside the executor, **redacted** from logs, step results, screenshots' metadata, reports and LLM prompts. Redaction is tested by seeding a canary secret and grepping every output.
@@ -117,6 +136,6 @@ Teams and roles, Postgres-backed work queue and a separate worker process (the `
 ## Dependencies introduced (with justification)
 | Milestone | Dependency | Reason |
 |---|---|---|
-| M3 | `cryptography` | Authenticated encryption for secrets; hand-rolled crypto is not acceptable. |
+| B | `cryptography` | Authenticated encryption for secrets; hand-rolled crypto is not acceptable. |
 | M5 | `Pillow` (or reuse agent-browser `diff screenshot`; decide in a spike) | Pixel and perceptual diff. |
 | M9 | Playwright (only if the spike passes) | WebKit. |

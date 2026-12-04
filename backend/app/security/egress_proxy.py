@@ -25,6 +25,7 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -161,15 +162,24 @@ class EgressProxy:
         self._tasks: set[asyncio.Task] = set()
         self._active = 0
         self.port = 0
+        self.unix_path: str | None = None
+        self.extra_self_ports: set[int] = set()  # ports of relays that lead back to this proxy (the sandbox's)
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
-    async def start(self) -> None:
-        self._server = await asyncio.start_server(self._client, "127.0.0.1", 0, limit=HEAD_LIMIT)
-        self.port = self._server.sockets[0].getsockname()[1]
-        audit.event("egress.proxy_started", scope=self.label, port=self.port, allow_private=self.policy.allow_private)
+    async def start(self, unix_path: str | None = None) -> None:
+        """Listen on 127.0.0.1:<random>, or, for a sandboxed browser, on a unix socket: the sandbox has no network at
+        all, so a socket file is the only way to reach us and no TCP port is exposed on the host."""
+        if unix_path:
+            self._server = await asyncio.start_unix_server(self._client, unix_path, limit=HEAD_LIMIT)
+            os.chmod(unix_path, 0o600)
+        else:
+            self._server = await asyncio.start_server(self._client, "127.0.0.1", 0, limit=HEAD_LIMIT)
+            self.port = self._server.sockets[0].getsockname()[1]
+        self.unix_path = unix_path
+        audit.event("egress.proxy_started", scope=self.label, port=self.port, unix=bool(unix_path), allow_private=self.policy.allow_private)
 
     async def stop(self) -> None:
         if self._server:
@@ -192,6 +202,8 @@ class EgressProxy:
             await self._serve(reader, writer)
         except asyncio.CancelledError:
             raise
+        except (ConnectionError, TimeoutError):  # the browser hung up mid-answer: ordinary, not an error
+            log.debug("egress proxy: client went away (scope=%s)", self.label)
         except Exception:  # one connection must never take the proxy down; the browser sees a closed socket
             log.exception("egress proxy: unexpected error (scope=%s)", self.label)
         finally:
@@ -219,7 +231,7 @@ class EgressProxy:
             if self.stats.bytes >= lim.max_session_bytes:
                 raise _deny("budget", "this browser session used up its traffic budget")
             ips = await resolve_safely(host, port, self.policy, self._resolver)
-            if port == self.port and any(ipaddress.ip_address(i).is_loopback for i in ips):
+            if port in ({self.port} | self.extra_self_ports) - {0} and any(ipaddress.ip_address(i).is_loopback for i in ips):
                 raise _deny("proxy_self", "the proxy itself is not a destination")
         except EgressDenied as denied:
             return await self._refuse(writer, host, port, kind, denied)

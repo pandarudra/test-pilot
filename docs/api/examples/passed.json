@@ -26,6 +26,7 @@
     "flake_retries": 2,
     "egress": {
       "filtering_proxy": true,
+      "os_isolated": true,
       "private_targets_allowed": false,
       "websockets_allowed": false
     }

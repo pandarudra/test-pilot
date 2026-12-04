@@ -3,6 +3,7 @@
 import { Play, ToggleLeft, ToggleRight } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import { ExportButtons, PlaywrightCode } from "@/components/Exports";
 import { Pagination } from "@/components/Pagination";
 import { api, type Run, type TestCase, type TestCasePage, type TestStep } from "@/lib/api";
 import { setTestCasesEnabled } from "@/lib/actions";
@@ -80,6 +81,7 @@ export default function TestCases() {
           <span className="font-[540] tabular-nums">{data.enabled_total}</span> enabled
           {filtering && <span className="text-ink-soft"> · {total} match</span>}
         </p>
+        <span className="flex flex-wrap gap-2 sm:ml-auto"><ExportButtons base={`/api/projects/${id}`} /></span>
       </div>
 
       {selected.size > 0 && (
@@ -131,6 +133,7 @@ export default function TestCases() {
                   </ol>
                   <p><span className="font-[540]">Expected:</span> {t.expected_result}</p>
                   <p className="quiet">Starts at {t.start_url}. Needs: {t.required_capabilities.join(", ")}.</p>
+                  <PlaywrightCode testCaseId={t.id} />
                 </div>
               )}
             </li>

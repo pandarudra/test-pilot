@@ -4,6 +4,12 @@ import { API_URL, type Settings } from "@/lib/api";
 import { useQuery } from "@/lib/store";
 import { Badge, ButtonLink, ErrorState, Loading, Notice, PageHeader, SectionTitle, Table } from "@/components/ui";
 
+function isolation({ mode, available, resource_limits, reason }: Settings["browser_isolation"]) {
+  if (mode === "off") return "off: browsers are not isolated by the operating system";
+  if (!available) return `${mode === "required" ? "required but unavailable, so no browser can start" : "unavailable: browsers run without it"} (${reason})`;
+  return `on (${mode}): no network except the filtering proxy${resource_limits ? ", with memory, process and CPU caps" : ", but no resource caps on this host"}`;
+}
+
 export default function SettingsPage() {
   const { data: s, error, reload } = useQuery<Settings>("/api/settings");
   return (
@@ -52,6 +58,7 @@ export default function SettingsPage() {
                 <dt className="font-[540]">Crawl limit</dt><dd>{s.max_pages} pages, {s.max_depth} links deep</dd>
                 <dt className="font-[540]">Parallel jobs</dt><dd>{s.max_concurrent_jobs}</dd>
                 <dt className="font-[540]">Private addresses</dt><dd>{s.allow_private_targets ? "allowed (local development)" : "blocked"}</dd>
+                <dt className="font-[540]">Browser isolation</dt><dd>{isolation(s.browser_isolation)}</dd>
               </dl>
             </section>
           </div>

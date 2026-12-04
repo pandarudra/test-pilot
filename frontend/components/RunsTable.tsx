@@ -30,6 +30,8 @@ export function RunsTable({ runs, reports = false, showProject = false }: { runs
               <a className={link} href={`${API_URL}/api/runs/${r.id}/report.html`} target="_blank" rel="noreferrer">View</a>
               <a className={link} href={`${API_URL}/api/runs/${r.id}/report.html?download=1`}>HTML</a>
               <a className={link} href={`${API_URL}/api/runs/${r.id}/report.pdf`}>PDF</a>
+              <a className={link} href={`${API_URL}/api/runs/${r.id}/report.xlsx`}>Excel</a>
+              <a className={link} href={`${API_URL}/api/runs/${r.id}/report.spec.ts`}>Playwright</a>
             </td>
           )}
         </tr>

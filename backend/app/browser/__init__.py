@@ -32,6 +32,17 @@ def open_session(purpose: str, pin: Target | None = None, extra: frozenset[Capab
     return AgentBrowserSession(engine=select_engine(purpose, extra), pin=pin)
 
 
+async def note_isolation(ctx, browser) -> bool:
+    """Was this browser isolated by the operating system? If not, say so in the job's log."""
+    isolated = bool(getattr(browser, "os_isolated", False))
+    if not isolated:
+        await ctx.log(
+            "Warning: this browser is running without OS-level isolation (see Settings). The egress proxy still applies; "
+            "only test sites you trust."
+        )
+    return isolated
+
+
 async def log_egress(ctx, browser) -> None:
     """Say, in the run log, what the egress policy refused. These are not defects of the site under test."""
     proxy = getattr(browser, "proxy", None)

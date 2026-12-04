@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Self
 
 
@@ -130,6 +131,10 @@ class BrowserSession(ABC):
     async def clear_observations(self) -> None: ...
     @abstractmethod
     async def a11y_audit(self) -> list[dict[str, Any]]: ...
+
+    async def open_document(self, path: Path) -> PageInfo:
+        """Open a local file we generated ourselves (never a path that came from a page or a user)."""
+        return await self.navigate(path.as_uri())
 
     async def reset_state(self) -> None:
         """Forget cookies and local/session storage, so one test cannot leak state (a login, a cart) into the next.

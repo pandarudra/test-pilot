@@ -286,6 +286,7 @@ class RunOut(JobOut):
     errored: int
     needs_review: int = 0
     flaky: int = 0
+    os_isolated: bool | None = Field(default=None, description="Was the browser isolated by the operating system? null = not recorded")
     current_test: str
     current_url: str
     test_case_ids: list[int] | None
@@ -369,6 +370,13 @@ class DashboardStats(BaseModel):
     recent_activity: list[dict]
 
 
+class IsolationOut(BaseModel):
+    mode: str  # required | auto | off
+    available: bool
+    resource_limits: bool  # memory, process and CPU caps are enforced
+    reason: str
+
+
 class SettingsOut(BaseModel):
     llm_enabled: bool
     llm_model: str
@@ -378,6 +386,7 @@ class SettingsOut(BaseModel):
     browser_engine: str
     engines: dict[str, dict]
     allow_private_targets: bool
+    browser_isolation: IsolationOut
     max_pages: int
     max_depth: int
     max_concurrent_jobs: int
@@ -421,3 +430,77 @@ class TokenOut(ORM):
 
 class TokenCreated(TokenOut):
     token: str = Field(description="The secret. Shown once, now; only its hash is stored")
+
+
+class LoginStatus(BaseModel):
+    saved: bool
+    saved_at: str | None = None
+    saved_url: str | None = None
+    open: bool = False  # is a login browser running right now?
+    problem: str | None = None
+
+
+class LoginStart(BaseModel):
+    url: str | None = Field(default=None, max_length=2048, description="Sign-in page; defaults to the project's address")
+
+
+class LoginInput(BaseModel):
+    """One action on the login page. x and y are fractions of the picture, so the client may scale it freely."""
+
+    type: Literal["click", "type", "press", "scroll", "goto"]
+    x: float = Field(default=0, ge=0, le=1)
+    y: float = Field(default=0, ge=0, le=1)
+    text: str = Field(default="", max_length=2048)
+    key: Literal["Enter", "Tab", "Escape", "Backspace", "ArrowDown", "ArrowUp", "Space"] = "Enter"
+    dy: int = Field(default=400, ge=-2000, le=2000)
+
+
+class SiteNode(BaseModel):
+    id: int
+    url: str
+    title: str
+    http_status: int | None
+    depth: int
+    signed_in: bool
+
+
+class Tally(BaseModel):
+    cases: int
+    passed: int
+    failed: int
+    error: int
+    flaky: int
+    needs_review: int
+    skipped: int
+    not_run: int
+    pass_rate: float | None
+
+
+class NamedTally(Tally):
+    name: str
+
+
+class SectionTally(NamedTally):
+    open_bugs: int
+
+
+class RunPoint(BaseModel):
+    id: int
+    created_at: datetime
+    total: int
+    passed: int
+    failed: int
+    flaky: int
+    errored: int
+    needs_review: int
+
+
+class Analytics(BaseModel):
+    totals: Tally
+    sections: list[SectionTally]
+    categories: list[NamedTally]
+    severities: dict[str, int]
+    open_bugs: int
+    pages: int
+    signed_in_pages: int
+    runs: list[RunPoint]  # oldest first

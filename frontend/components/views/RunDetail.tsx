@@ -3,6 +3,7 @@
 import { Download, ExternalLink, Square } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { ExportButtons, PlaywrightCode } from "@/components/Exports";
 import { Pagination } from "@/components/Pagination";
 import { api, API_URL, evidence, type Execution, isActive, type Run } from "@/lib/api";
 import { usePaged } from "@/lib/paged";
@@ -62,6 +63,7 @@ export default function RunDetail() {
           <>
             <A href={`${API_URL}/api/runs/${id}/report.html`} target="_blank" rel="noreferrer"><ExternalLink className="size-4" strokeWidth={1.8} aria-hidden />Open report</A>
             <A href={`${API_URL}/api/runs/${id}/report.pdf`}><Download className="size-4" strokeWidth={1.8} aria-hidden />Download PDF</A>
+            <ExportButtons base={`/api/runs/${id}`} />
           </>
         )}
       </PageHeader>
@@ -88,6 +90,7 @@ export default function RunDetail() {
           </div>
         )}
         {run.error && <p className="mt-8 font-[600]">{run.error}</p>}
+        {run.os_isolated === false && <p className="mt-8 text-[13px]">This browser ran without OS-level isolation; only the egress proxy restricted its network.</p>}
       </HorizonPanel>
 
       <div className="mt-20 grid gap-x-14 gap-y-16 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -169,6 +172,7 @@ function ExecutionRow({ e, open, toggle }: { e: Execution; open: boolean; toggle
             <div><Caption className="mb-2 text-ink-soft">Failed requests</Caption><Pre>{e.network_failures.map((n) => `${n.method} ${n.url}  ${n.status ?? n.failure}`).join("\n")}</Pre></div>
           )}
           <p className="quiet truncate">Ended on {e.final_url}</p>
+          {e.test_case_id && <PlaywrightCode testCaseId={e.test_case_id} />}
           {shot && (
             <Window title={`after ${e.test_key}`} className="max-w-xl">
               {/* eslint-disable-next-line @next/next/no-img-element -- evidence is served by the API */}

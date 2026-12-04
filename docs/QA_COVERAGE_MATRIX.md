@@ -39,7 +39,7 @@ References: ISO/IEC/IEEE 29119 (test terminology, process), ISO/IEC 25010 (quali
 | 9 | Bug report completeness | P | e2e | Missing confidence, classification, browser/viewport/environment, video/trace, related tests. |
 | 10 | SaaS UI (dashboard, projects, explorer, studio, live run, reports, settings) | P | Browser-driven walkthrough documented in IMPLEMENTATION_STATUS | Dashboard lacks trends/flaky/coverage; no app-map graph; Test Studio is a list with an enable toggle (no editing/approval); settings are read-only. |
 | 11 | CI/CD: API tokens, JUnit/JSON, exit codes, GitHub Action (**M2**); webhooks, schedules (M8) | V (tokens, exports, CLI) / U (GitHub workflow) / M (webhooks, schedules) | `test_tokens.py` (27), `test_export.py` (30), `test_ci_cli.py` (20: every exit code against a real server + Chrome; no token in output); UI verified in a real browser | The composite action and workflows have not been run on GitHub's runners. No webhooks or schedules. Tokens are per user (no organisations yet). |
-| 12 | SaaS security: tenant isolation, RBAC, rate limits, audit log, SSRF, secrets | P | `test_auth.py`, `test_tokens.py` (isolation V, token scopes V); **M2:** `test_egress.py` (128) + `test_egress_browser.py` (10, real Chrome) for SSRF; throttling tests | SSRF closed for the browser process; **OS/container egress isolation not built (T2b)**; no RBAC beyond owner and token scopes; rate limits are per process; audit events are logs, not a table; no vault (M3). |
+| 12 | SaaS security: tenant isolation, RBAC, rate limits, audit log, SSRF, secrets | P | `test_auth.py`, `test_tokens.py` (isolation V, token scopes V); **M2:** `test_egress.py` (128) + `test_egress_browser.py` (10, real Chrome) for SSRF; throttling tests | SSRF closed for the browser process; **2026-12-04:** OS isolation of the browser (`test_sandbox.py`), verified on the development machine only; no RBAC beyond owner and token scopes; rate limits are per process; audit events are logs, not a table; no vault (M3). |
 | 14 | Benchmark framework | P | `tests/bench` | One site, regex scoring co-written with the engine (F8); no repeats, precision, flake rate, cost, CI gate. |
 | 15 | Scale and cost | P | semaphore, caps | No queue priorities, quotas, metering, cost estimates, retention. |
 
@@ -55,7 +55,7 @@ References: ISO/IEC/IEEE 29119 (test terminology, process), ISO/IEC 25010 (quali
 | No tenant-isolation violations | `test_auth.py` covers read isolation; `test_tokens.py` adds token isolation (user A's and project-bound tokens cannot see B; exports and evidence included). Write paths follow the same `owned()` helper. |
 | No leaked secrets | API tokens are hash-only and never logged (tests grep the logs; the CLI redacts them). No target-site credentials are handled yet; **will not hold** once they exist unless M3 ships redaction first. |
 | No silent execution failures | After M1: errors recorded per step and per attempt; timeout is `timed_out`; infrastructure errors never create bugs. |
-| No unresolved critical security vulnerability | **F3 closed for the browser process (M2, verified in a real browser).** **Open: T2b**, OS/container egress isolation, which blocks a multi-tenant release. |
+| No unresolved critical security vulnerability | **F3 closed for the browser process (M2, verified in a real browser).** **T2b:** implemented 2026-12-04 and verified on the development machine; **still blocks a multi-tenant release** until verified on the deployment. |
 
 ## 4. Updating this matrix
 

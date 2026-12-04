@@ -11,12 +11,15 @@ const BACKEND = (process.env.BACKEND_URL ?? "http://127.0.0.1:8080").replace(/\/
 const ALLOWED_ROOTS = new Set(["api", "evidence"]);
 // Validators pass through both ways so the browser can revalidate screenshots with a 304 instead of re-downloading.
 const FORWARD = ["content-type", "accept", "if-none-match", "if-modified-since"];
-const PASS_THROUGH = ["content-type", "retry-after", "content-disposition", "cache-control", "x-accel-buffering", "etag", "last-modified", "vary"];
+const PASS_THROUGH = ["content-type", "retry-after", "content-disposition", "cache-control", "x-accel-buffering", "etag", "last-modified", "vary", "x-page-url"];
 
-/** A hung API must not hold requests forever. Live progress streams stay open; PDF rendering is slow. */
+/** A hung API must not hold requests forever. Live progress streams stay open; PDFs, workbooks and the login browser are slow,
+ * and test generation waits on the AI model (LLM_TIMEOUT, tried twice) and writes hundreds of rows. */
 function timeoutFor(path: string[]) {
   const last = path[path.length - 1];
-  return last === "events" ? undefined : last === "report.pdf" ? 120_000 : 30_000;
+  const slow = last === "report.pdf" || last === "report.xlsx" || path.includes("login");
+  // ponytail: one long request; make generation a background job like exploration if sites outgrow this.
+  return last === "events" ? undefined : last === "generate" ? 300_000 : slow ? 120_000 : 30_000;
 }
 
 function signedHeader(userId: string, secret: string) {

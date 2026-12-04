@@ -52,6 +52,8 @@ export interface Run extends Job {
   errored: number;
   needs_review: number;
   flaky: number;
+  /** Was the browser isolated by the operating system? null = not recorded. */
+  os_isolated: boolean | null;
   verdict: RunVerdict;
   current_test: string;
   current_url: string;
@@ -150,6 +152,43 @@ export interface TestCase {
   last_status: ExecStatus | null;
   created_at: string;
 }
+export interface LoginStatus {
+  saved: boolean;
+  saved_at: string | null;
+  saved_url: string | null;
+  /** Is a login browser open right now? */
+  open: boolean;
+  problem: string | null;
+}
+export interface SiteNode {
+  id: number;
+  url: string;
+  title: string;
+  http_status: number | null;
+  depth: number;
+  signed_in: boolean;
+}
+export interface Tally {
+  cases: number;
+  passed: number;
+  failed: number;
+  error: number;
+  flaky: number;
+  needs_review: number;
+  skipped: number;
+  not_run: number;
+  pass_rate: number | null;
+}
+export interface Analytics {
+  totals: Tally;
+  sections: (Tally & { name: string; open_bugs: number })[];
+  categories: (Tally & { name: string })[];
+  severities: Record<Severity, number>;
+  open_bugs: number;
+  pages: number;
+  signed_in_pages: number;
+  runs: { id: number; created_at: string; total: number; passed: number; failed: number; flaky: number; errored: number; needs_review: number }[];
+}
 export interface GenerateResult {
   created: number;
   rule_based: number;
@@ -230,6 +269,8 @@ export interface Settings {
   browser_engine: string;
   engines: Record<string, { name: string; capabilities: string[]; verified: boolean; notes: string }>;
   allow_private_targets: boolean;
+  /** OS-level isolation of the browser (docs/SECURE_BROWSER_NETWORKING.md, layer 4). */
+  browser_isolation: { mode: "required" | "auto" | "off"; available: boolean; resource_limits: boolean; reason: string };
   max_pages: number;
   max_depth: number;
   max_concurrent_jobs: number;

@@ -57,7 +57,7 @@ def run(executions: list[TestExecution], *, status=JobStatus.completed, total: i
     r = TestRun(
         id=1, project_id=1, status=status, total=len(executions) if total is None else total, passed=c("passed"), failed=c("failed"),
         errored=c("error"), needs_review=c("needs_review"), flaky=c("flaky"), error=error, started_at=T0, finished_at=T0 + timedelta(seconds=42),
-        log=[], current_test="", current_url="",
+        log=[], current_test="", current_url="", os_isolated=True,
     )
     r.executions = executions
     return r

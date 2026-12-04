@@ -2,14 +2,18 @@
 
 from urllib.parse import urlsplit
 
+from app.config import settings
 from app.explorer.crawler import DESTRUCTIVE_WORDS, should_follow
+from app.login_session import AUTH_PRECONDITION
 from app.models import DiscoveredPage, Priority, TestCategory
 from app.schemas import PlannedTest, TestStep
 from app.security.url_guard import normalize_url
 
-MAX_LINK_TESTS_PER_PAGE = 8
-MAX_RESPONSIVE_PAGES = 8
-MAX_BUTTON_TESTS_PER_PAGE = 10
+# Each link target is tested once across the whole site, and every page gets layout and accessibility checks.
+MAX_LINK_TESTS_PER_PAGE = 100
+MAX_BUTTON_TESTS_PER_PAGE = 30
+# Behind a login, a test that presses things acts on a real account: generated switched off (see AUTH_ALLOW_ACTIONS).
+ACTS_ON_ACCOUNT = "Acts on your logged-in account: enable only for a test account."
 VIEWPORTS = {"mobile": (375, 812), "tablet": (768, 1024)}
 
 
@@ -259,17 +263,29 @@ def _a11y_test(page: DiscoveredPage) -> PlannedTest:
     )
 
 
+def _mark_signed_in(page: DiscoveredPage, tests: list[PlannedTest]) -> None:
+    navigation = {b["selector"] for b in page.buttons if b.get("in_nav")}
+    for t in tests:
+        marks = [AUTH_PRECONDITION]
+        presses = t.category in (TestCategory.form, TestCategory.input_validation) or (
+            t.category == TestCategory.button and not any(s.selector in navigation for s in t.steps)
+        )
+        if presses and not settings.auth_allow_actions:
+            marks.append(ACTS_ON_ACCOUNT)
+        t.preconditions = [*marks, *t.preconditions]
+
+
 def generate(pages: list[DiscoveredPage], base_url: str) -> list[tuple[PlannedTest, int]]:
     """Returns (test, page_id) pairs."""
     tested_links: set[str] = set()
     out: list[tuple[PlannedTest, int]] = []
-    for idx, page in enumerate(pages):
+    for page in pages:
         if page.http_status and page.http_status >= 400:
-            out.append((_health(page), page.id))
-            continue
-        tests = [_health(page), *_link_tests(page, base_url, tested_links), *_form_tests(page), *_button_tests(page)]
-        if idx < MAX_RESPONSIVE_PAGES:
-            tests += _responsive_tests(page)
-        tests.append(_a11y_test(page))
+            tests = [_health(page)]
+        else:
+            tests = [_health(page), *_link_tests(page, base_url, tested_links), *_form_tests(page), *_button_tests(page),
+                     *_responsive_tests(page), _a11y_test(page)]
+        if (page.counts or {}).get("authenticated"):
+            _mark_signed_in(page, tests)
         out += [(t, page.id) for t in tests]
     return out

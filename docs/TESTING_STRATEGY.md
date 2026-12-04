@@ -25,9 +25,15 @@ Baseline 2026-12-03 (before M1): `ruff` clean, 59 passed in 58.6 s. After M2: **
 | `test_export.py` | 30 | JSON Schema, Jenkins and Surefire XSD validation, escaping, Unicode, 5 000 tests, empty/partial runs, determinism, endpoints | `jsonschema`, `xmlschema` (dev only) |
 | `test_ci_cli.py` | 20 | policy table; the CLI against a real server and Chrome for every exit code, cancellation by SIGTERM, no token in output | Chrome |
 
+| `test_sandbox.py` (2026-12-04) | 23 | the runtime boundary: interfaces, unreachable hosts (also with Chrome's proxy flags removed), filesystem, processes, privileges, environment, no writable host path, symlink-safe file transfer, memory/CPU/PID/file caps, fail-closed, required/auto modes, PDF printing | Linux user namespaces + Chrome; **skips elsewhere**, so CI asserts first that the sandbox is available |
+
 Security tests are **mutation-checked**: for the egress and cleanup tests the protection was removed once and the test confirmed to fail. Re-do this when changing the proxy, the Chrome flags or the policy. Never point a test at a real metadata service or at an address you do not own; the hostile page targets a listener the test itself starts.
 
 Test infrastructure notes: each test has its own event loop, so `db_ready` disposes the engine afterwards (a pool queue bound to a dead loop breaks the next test). Tests that start browsers must leave no `tp-*` sessions (`test_no_browser_sessions_left_behind` guards this for the whole run).
+
+### Dependency audit
+
+`pip-audit` on the locked Python set and `npm audit` on the frontend run in CI on every push and weekly. Policy: [CI_INTEGRATION.md](CI_INTEGRATION.md#dependency-audit).
 
 ## 2. Rules for new work
 1. Test first for logic that decides a verdict (classification, confidence, verdict, redaction, URL policy).

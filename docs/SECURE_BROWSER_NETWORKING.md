@@ -17,7 +17,7 @@ A hostname, a decimal/octal/hex IP, `[::ffff:127.0.0.1]`, a redirect target or a
 | 1 | **URL validation** | Scheme must be http/https; malformed URLs, userinfo tricks and metadata host names are refused early, with a clear message for the user. Applied when a project is created and at the start of every exploration and run. | `security/url_guard.py` → `netpolicy.py` |
 | 2 | **Filtering egress proxy** | One proxy per browser session on `127.0.0.1:<random>`. Every request and every `CONNECT` tunnel the browser makes is resolved, checked and connected here. This is the layer that closes F3 (sub-resources, redirects, IP literals, WebSocket). | `security/egress_proxy.py` |
 | 3 | **Browser configuration** | Chrome is started so it has no way to reach the network except the proxy (flags below). If the proxy is gone, Chrome fails closed instead of going direct. | `browser/adapters/agent_browser.py` |
-| 4 | **Container / host network isolation** | Not provided by this repository. See *Remaining limits*. | deployment |
+| 4 | **OS isolation** | The browser and its driver run in their own Linux namespaces with no network but a unix socket to layer 2, no host files and no privileges. See *Layer 4*. | `security/sandbox.py`, `sandbox_agent.py` |
 
 ## Address policy
 
@@ -113,20 +113,56 @@ All of these run in CI (`backend/tests`) with controlled local servers and **moc
 - `test_egress_browser.py` (10 tests, real Chrome → real proxy → real sockets): a hostile page that tries `fetch` (loopback, `localhost`, `[::1]`, decimal/hex/octal/zero/IPv4-mapped literals, `169.254.169.254`, names that rebind or resolve to a mix of public and private addresses, an https `CONNECT`, a redirect from an allowed origin), `XMLHttpRequest`, WebSocket (`ws` and `wss`), `EventSource`, `sendBeacon`, `<img>`, `<iframe>`, a Worker and a Service Worker, all aimed at a "forbidden" listener; the assertion is **zero connections reached the listener** and that the audit shows the denials. Plus: popups, top-level navigation, download links, Chrome flags present on the real process, restart keeps filtering, a killed proxy makes the browser fail closed, and a launch that is cancelled or fails closes the daemon and proxy.
 - Mutation checks: with the proxy flags or the policy removed, these tests fail, which shows they test the protection and not a coincidence. The same was done for two defects found while verifying M2: a browser launch cancelled midway left the daemon and proxy running, and a relay writing into a connection the browser had already closed raised under uvloop. Both now have regression tests that fail without the fix.
 
+## Layer 4: OS isolation of the browser
+
+Added 2026-12-04. Layers 2 and 3 only bind a Chrome that obeys its flags. Layer 4 assumes it does not.
+
+Each browser session gets its own sandbox, built from unprivileged Linux namespaces (no root, no container runtime, standard library only):
+
+| Boundary | Effect |
+|---|---|
+| network namespace | a private loopback and a `dummy` interface (`192.0.2.1/32`) that leads nowhere. No route exists, so IPv4, IPv6, UDP, QUIC, DNS and WebRTC have nothing to travel over. Host loopback, the LAN and metadata addresses are unreachable. The dummy device is there because Chrome with loopback alone reports `navigator.onLine = false`, and sites then show an offline screen instead of themselves (found on a real site) |
+| way out | the egress proxy listens on a **unix socket** (no TCP port on the host); a relay inside the sandbox forwards `127.0.0.1:3128` to it |
+| mount namespace | new read-only root with system directories and Chrome; private size-bounded `/tmp` and `/dev/shm`. No home directory, `.env`, Docker socket, ssh-agent, D-Bus or other session's files |
+| no writable host path | the one shared directory (sockets) is remounted read-only before the first command. Screenshots, PDFs and the printed report cross as bytes over the control socket, so a compromised browser cannot plant a symlink or fill the host disk |
+| PID and user namespaces | sees only its own processes; same unprivileged user; all capabilities dropped; `no_new_privs`. Chrome's own renderer sandbox stays on inside (seccomp mode 2, no `--no-sandbox`) |
+| limits | cgroup via `systemd-run --user`: memory 3 GiB with no swap, 1024 tasks, 4 CPUs; rlimits: 4096 files, 256 MB per file, no core dumps; 512 MB `/tmp`; one hour per session, 20 minutes idle |
+| environment | built from nothing: no database URL, API key or token from the API process |
+
+**Fail closed.** If the sandbox dies mid-session, commands fail; the adapter never switches to an unisolated browser. If the proxy dies, the browser has no path at all.
+
+**Modes** (`BROWSER_SANDBOX`):
+
+| Value | When the host cannot isolate |
+|---|---|
+| `required` | no browser starts. **Use this on any shared or production host** |
+| `auto` (default) | the browser runs without layer 4; `sandbox.unavailable` is audited, the job log warns, the run is stored with `os_isolated = false` and the reports say so |
+| `off` | layer 4 is not used (same recording as above) |
+
+**Diagnostics.** Settings shows whether this host isolates the browser and whether resource caps apply. Audit events: `sandbox.status`, `sandbox.started`, `sandbox.stopped`, `sandbox.unavailable`. A sandbox that cannot start reports the kernel's reason.
+
+### Deployment requirements
+
+| Environment | Needs | Verified |
+|---|---|---|
+| development (Linux) | unprivileged user namespaces, `unshare` (util-linux), `ip` (iproute2), the kernel `dummy` module, `/usr/bin/python3`, native `agent-browser`, Chrome or Chromium; `systemd --user` for resource caps | **yes**, Linux 7.0 on the development machine (`test_sandbox.py`) |
+| CI (GitHub `ubuntu-latest`) | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` | see IMPLEMENTATION_STATUS |
+| staging / production on a VM | the same, `BROWSER_SANDBOX=required`, a service user with lingering enabled (`loginctl enable-linger`) so `systemd-run --user` works; check Settings shows resource caps | **no deployment exists to verify** |
+| inside Docker or Kubernetes | nested user namespaces are usually blocked by the runtime's seccomp/AppArmor profile; either allow them for the worker or run workers on VMs. Without `systemd`, memory/CPU/PID caps must come from the container runtime | **no** |
+| macOS / Windows | not supported; `auto` runs unisolated and says so | — |
+
+Cloud hosts additionally: require IMDSv2 with hop limit 1 and give workers no instance credentials (the sandbox already has no route to metadata; this covers the host itself).
+
 ## Remaining limits (read before a multi-tenant release)
 
-1. **No infrastructure egress isolation here.** The proxy and Chrome flags are enforced inside the Chrome process we start. A browser exploit (renderer escape) running as the API's OS user could open sockets directly. Defence layer 4 is a host/container rule that lets the browser **only** reach the proxy and the public internet, for example:
-   - nftables/iptables on the worker host: `-m owner --uid-owner <browser-user> -d 127.0.0.1 -p tcp --dport <proxy range> -j ACCEPT`, then drop RFC 1918, `169.254.0.0/16`, loopback and `fe80::/10` for that user;
-   - on cloud: require IMDSv2 with hop limit 1 (or disable IMDS) on worker instances, and no instance credentials on workers.
-
-   This could not be built or verified in the development environment (no Docker, no root firewall access), so it is **documented, not delivered**.
-2. **TLS-wrapped WebSockets** are tunnels. The destination is checked; the content is not. Left disabled by default for plaintext, and the block is best-effort for wss.
-3. **Same-host trust.** The proxy listens on loopback. Another local process can use it (it only reaches public addresses, so it adds no access). A multi-user host should still run workers under a dedicated user.
-4. **DNS is the system resolver.** A malicious resolver on the host could lie, but the check applies to what it returns; no answer is trusted if it is blocked.
-5. **The target site can still see TestPilot's public IP** and receive anything the test sends it. This is inherent to testing a site.
-6. **Bandwidth limits are volume caps, not rate limits.**
-
-Until item 1 is in place and verified on the real deployment, **do not describe the system as safe for untrusted multi-tenant use.** For single-tenant or trusted-user deployments, layers 1–3 close F3 and are tested end to end.
+1. **Layer 4 is verified on one development machine, not on a deployment.** Run `tests/test_sandbox.py` on the real worker host with `BROWSER_SANDBOX=required` before relying on it there.
+2. **A shared kernel is the last wall.** There is no seccomp filter of our own and no VM boundary: a kernel exploit from inside the sandbox escapes it. For hostile tenants at scale, put workers on separate VMs or a microVM runtime.
+3. **The API process itself is not sandboxed.** It holds the database credentials and talks to the LLM provider; layer 4 protects it *from* the browser.
+4. **Resource caps need `systemd --user`.** Without it the sandbox still isolates network and files, and says caps are missing. CPU, memory and PID limits are per session, not per tenant; there are no quotas.
+5. **TLS-wrapped WebSockets** are tunnels. The destination is checked; the content is not.
+6. **DNS is the system resolver** on the host side; no answer is trusted if it is blocked.
+7. **The target site sees TestPilot's public IP** and receives whatever the test sends it. Inherent to testing a site.
+8. **Bandwidth limits are volume caps, not rate limits.**
 
 ## Operating it
 

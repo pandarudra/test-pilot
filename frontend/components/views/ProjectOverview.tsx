@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, type Exploration, type Paged, type GenerateResult, isActive, type Project, type Run, type Settings } from "@/lib/api";
 import { useJobStream, useQueries, useQuery } from "@/lib/store";
+import { SiteTree } from "@/components/SiteTree";
 import { Badge, Button, ErrorState, HorizonPanel, Loading, Notice, Progress, SectionTitle, TextLink, Window, when } from "@/components/ui";
 
 export default function ProjectOverview() {
@@ -96,6 +97,7 @@ export default function ProjectOverview() {
                 "A real browser walks the site and records pages, links, forms, buttons and the accessibility tree."
               )}
             </p>
+            <p className="mt-3 text-[13px] text-white/90"><TextLink href={`/projects/${id}/login`}>Pages behind a sign-in? Log in first</TextLink></p>
           </div>
           {exploring ? (
             <Button variant="onDarkQuiet" onClick={cancel} disabled={busy !== null}><Square className="size-4" strokeWidth={1.8} aria-hidden />Stop exploring</Button>
@@ -107,6 +109,7 @@ export default function ProjectOverview() {
           <div className="mt-10 space-y-5">
             {exploring && <Progress onDark value={exp.progress} label="Exploration progress" />}
             {exp.error && <Notice color="pink">{exp.error}</Notice>}
+            <SiteTree explorationId={exp.id} found={exp.pages_found} running={exploring} />
             <LiveLog lines={exp.log} title={`exploration_${exp.id}.log`} />
           </div>
         )}

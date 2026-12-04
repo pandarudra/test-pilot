@@ -18,7 +18,8 @@ from app.models import (
     TestExecution,
     TestRun,
 )
-from app.schemas import DashboardStats, SettingsOut
+from app.schemas import DashboardStats, IsolationOut, SettingsOut
+from app.security import sandbox
 
 public = APIRouter(tags=["Meta"])
 router = APIRouter(tags=["Meta"], dependencies=[Depends(current_user)])
@@ -89,7 +90,9 @@ async def dashboard(db: DB, user: User):
 async def get_settings():
     models = await available_models()
     db_kind = settings.database_url.split(":", 1)[0].split("+")[0]
+    iso = await sandbox.status()
     return SettingsOut(
+        browser_isolation=IsolationOut(mode=sandbox.mode(), available=iso.available, resource_limits=iso.cgroup_limits, reason=iso.reason),
         llm_enabled=settings.llm_enabled,
         llm_model=settings.llm_model,
         llm_base_url=settings.llm_base_url,

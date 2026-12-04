@@ -4,6 +4,10 @@ As of 2026-12-01. "Verified" means covered by an automated test, or checked by d
 
 Legend: ✅ Completed · 🟡 Partially completed · ❌ Not implemented · ⛔ Blocked
 
+## Added 2026-12-04: saved logins, full-site crawl, test sheet, analytics, Playwright export
+
+Details, limits and evidence: [LOGIN_AND_EXPORTS.md](LOGIN_AND_EXPORTS.md). ✅ saved login and signed-in testing (one role per project) · ✅ site map tree · 🟡 Excel workbook (not opened in Excel/LibreOffice yet) · 🟡 analytics (no filters, drill-down or release policy) · 🟡 Playwright (export only; no import or running of developer scripts).
+
 ## How it was verified
 
 - `make test` → backend `ruff` clean, **48 pytest tests pass** (27 unit, 9 auth, 8 pagination/performance, 4 end-to-end with real agent-browser + Chrome, on uvloop), frontend `eslint` + `tsc` clean.
@@ -123,9 +127,35 @@ Suite: **290 tests pass** (M1 + M2), `ruff`, `tsc`, `eslint` clean. Design docs:
 
 Found and fixed while verifying: the audit redactor masked the numeric `token_id`; `async with` browser sessions leaked the daemon when cancelled during launch; the test fixture reused a connection pool across event loops.
 
+## Added 2026-12-04 (phase A: M2 closure; see [POST_M2_ARCHITECTURE.md](POST_M2_ARCHITECTURE.md))
+
+Suite: **314 tests passed in two consecutive full runs** (about 11 minutes each), `ruff`, `tsc`, `eslint` clean. Then a sandbox teardown fix was added: `test_sandbox.py` 25 passed (11.5 s, was 201 s); **the full suite has not been re-run since**. Benchmark `rules` before that fix: 13/14 (D06 missed), 0 duplicates, 0 unmatched.
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| OS isolation of the browser (T2b): own network, mount, PID and user namespaces; only way out is the filtering proxy; no host files, environment or writable host path | 🟡 | `test_sandbox.py` (24), real Chrome with proxy flags removed reaches nothing; **verified on the development machine only**, not on a deployment. Multi-tenant release stays blocked until it is |
+| Resource limits per session: memory, tasks, CPU (cgroup), files and file size (rlimit), run time | 🟡 | tested here (`systemd --user`); a host without it isolates but cannot cap, and Settings says so |
+| Fail closed; `BROWSER_SANDBOX=required/auto/off`; unisolated runs marked in job log, run page, HTML and JSON reports | ✅ | tests; run page and Settings checked in a real browser (390 px without overflow) |
+| Migration `e6a8c0d2f4b5` (`test_runs.os_isolated`) | 🟡 | upgrade, `alembic check`, downgrade, re-upgrade on throwaway SQLite; **not applied to Supabase** (which was at `d5f7b9c1e3a4`, checked read-only on 2026-12-04) |
+| Dependency audit in CI (`pip-audit`, `npm audit`) with policy | ✅ | run locally 2026-12-04: no known vulnerabilities |
+| GitHub Actions: repository CI and the composite action end to end | 🟡 | workflows written; the end-to-end scenario dry-run locally gave all nine exit codes (0,1,2,3,3,3,3,4,5); **not yet run on GitHub's runners**; not committed |
+| Persistent audit table, organisation tokens, shared rate limiter | ❌ | unchanged; audit table arrives with the vault (phase B) |
+
+Found and fixed while verifying this phase:
+
+* PDF reports returned 503 in the sandbox (the report was opened from host disk). Documents now cross as bytes.
+* The sandbox shared writable host directories: a compromised browser could have planted a symlink for the host to follow into reports, or filled the host disk. Nothing host-visible is writable now.
+* **Isolated browsers reported themselves offline** (loopback only), so sites with offline detection showed an offline screen: clicks failed and screenshots were wrong. Found on a real site from a failed AI-journey log; fixed with a dead-end `dummy` interface; reproduced before and verified after on that site. **Explorations and runs made with the earlier sandbox code can contain false failures: repeat them.**
+* The action could not be called twice in one job (artifact name collision): new `artifact-name` input.
+* Every sandbox teardown waited 10 s (`unshare` ignores SIGTERM), twice per session: exploring the benchmark took 28 s instead of 7 s. Now killed at once.
+
+Known gap: if the API process is killed, its sandboxes live on until their 20-minute idle limit.
+
+Not explained: two AI journeys in the same log failed with the driver's `os error 11` (no answer within 30 s). It did not reproduce; the full test suite was loading the same machine at that time, which is a likely but unproven cause.
+
 ## What you need to do
 
-0. **Apply the M1 and M2 migrations to your database** (`c4e6a8b0d2f3`, `d5f7b9c1e3a4`). Restart `make run_backend` (it runs `alembic upgrade head` on start) or run `make migrate` (`cd backend && uv run alembic upgrade head`). Until then an already-running API that reloaded my code will error on runs, executions and bugs (M1 columns) and on every API-token call (M2 table) against Supabase. Rollback: `uv run alembic downgrade c4e6a8b0d2f3` (drops only `api_tokens`).
+0. **Apply the new migration `e6a8c0d2f4b5`**: restart `make run_backend` or run `make migrate`. Until then a running API that reloaded this code errors on runs. Rollback: `cd backend && uv run alembic downgrade d5f7b9c1e3a4`.
 
 1. Put your LLM settings in `backend/.env` (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); examples are in `.env.example`. Then use "Add AI-planned tests" on a project.
 2. Put your Supabase URI in `DATABASE_URL`, then run `make migrate`.

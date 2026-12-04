@@ -10,8 +10,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.exc import DBAPIError
 
-from app import jobs
-from app.api import bugs, meta, projects, runs, tokens
+from app import jobs, login_session
+from app.api import bugs, exports, login, meta, projects, runs, tokens
 from app.api.deps import DB, User, owned
 from app.config import settings
 from app.models import Exploration, TestRun
@@ -27,6 +27,7 @@ async def lifespan(_: FastAPI):
     await jobs.mark_interrupted()
     yield
     await jobs.shutdown()
+    await login_session.close_all()
 
 
 app = FastAPI(title="TestPilot AI", version="0.1.0", lifespan=lifespan)
@@ -36,7 +37,8 @@ app.add_middleware(
     GZipMiddleware,
     minimum_size=1000,
     compresslevel=5,
-    exclude_content_types=("text/event-stream", "image/png", "image/jpeg", "image/webp", "application/pdf"),
+    exclude_content_types=("text/event-stream", "image/png", "image/jpeg", "image/webp", "application/pdf",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
 )
 app.add_middleware(
     CORSMiddleware,
@@ -63,7 +65,7 @@ async def database_unreachable(_: Request, exc: Exception) -> JSONResponse:
     raise exc
 
 
-for r in (meta.public, meta.router, projects.router, runs.router, bugs.router, tokens.router):
+for r in (meta.public, meta.router, projects.router, runs.router, bugs.router, tokens.router, exports.router, login.router):
     app.include_router(r)
 
 settings.storage_dir.mkdir(parents=True, exist_ok=True)

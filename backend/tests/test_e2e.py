@@ -123,6 +123,13 @@ async def test_full_qa_flow_finds_planted_defects(client, fixture_site):
     assert again["occurrences"] == js_bug["occurrences"] + 1
     assert (await client.get("/api/bugs", params={"project_id": pid})).json()["total"] == len(bugs)
 
+    # Isolation is recorded per run and reported as it was
+    from app.security import sandbox
+
+    isolated = (await sandbox.status()).available and sandbox.mode() != "off"
+    assert run["os_isolated"] is isolated
+    assert (await client.get(f"/api/runs/{run['id']}/report.json")).json()["environment"]["egress"]["os_isolated"] is isolated
+
     # Reports
     html = await client.get(f"/api/runs/{run['id']}/report.html")
     assert html.status_code == 200 and "undefinedFunctionCall" in html.text and "data:image/png;base64" in html.text

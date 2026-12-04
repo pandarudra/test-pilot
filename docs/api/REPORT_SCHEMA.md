@@ -121,3 +121,7 @@ Do **not** treat `run.verdict == "passed"` as "no problems": a flaky-only run is
 
 - Validated against `junit-10.xsd` (Jenkins xUnit/JUnit plugin) and `surefire-test-report.xsd`. Not tested against every CI product; GitHub's JUnit reporters (`mikepenz/action-junit-report`, `dorny/test-reporter`) and GitLab read the common subset (`testsuite`, `testcase`, `failure`, `error`, `skipped`). `flakyFailure` is understood by Jenkins and GitLab; reporters that ignore it show the test as passed, with the attempt details still in `system-out`.
 - Time values are seconds with milliseconds. `timestamp` is the run's start in UTC.
+
+## Changes within 1.0
+
+- 2026-12-04: `environment.egress.os_isolated` (boolean or null, optional). `true`: the browser had no network except the filtering proxy (Linux namespaces). `false`: it ran without that layer. `null`: the run predates the record.

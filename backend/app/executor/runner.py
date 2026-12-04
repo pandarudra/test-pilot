@@ -7,9 +7,10 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
+from app import login_session
 from app.ai.analysis import analyze_bug, propose_behavior
 from app.ai.llm import LLMError
-from app.browser import log_egress, open_session
+from app.browser import log_egress, note_isolation, open_session
 from app.browser.base import BrowserError, BrowserSession, Capability
 from app.bugs.detector import record_bug
 from app.config import settings
@@ -17,6 +18,7 @@ from app.db import SessionLocal
 from app.executor.assertions import capture_state, check, failed_same_site
 from app.executor.reliability import INFRASTRUCTURE, INTERMITTENT, classify_attempts
 from app.jobs import JobContext
+from app.login_session import AUTH_PRECONDITION, redact
 from app.models import (
     Bug,
     BugStatus,
@@ -27,7 +29,7 @@ from app.models import (
     TestRun,
 )
 from app.schemas import TestStep
-from app.security.url_guard import UnsafeURLError, check_url, same_site
+from app.security.url_guard import UnsafeURLError, check_url, normalize_url, same_site
 from app.storage import new_path
 
 log = logging.getLogger(__name__)
@@ -52,16 +54,32 @@ class ExecutionResult:
     reproducibility: str | None = None
 
 
-async def settle(browser: BrowserSession, timeout: float = 10) -> None:
-    """Wait for a navigation the last action may have started to finish loading."""
+# [loaded, something to use, size of the page]
+_PAGE_SHAPE_JS = (
+    "[document.readyState === 'complete', !!document.querySelector('a[href],button,input,select,textarea,[role=button]'), "
+    "document.getElementsByTagName('*').length + ':' + (document.body ? document.body.innerText.length : 0)].join('|')"
+)
+
+
+async def settle(browser: BrowserSession, timeout: float = 15) -> None:
+    """Wait until the page is loaded and drawn. A single-page app fires `load` on an empty shell or a spinner, so also
+    wait for something to use (a link, button or field) and for the page to stop changing.
+
+    ponytail: DOM heuristic. A page with nothing to use costs the whole timeout, and a skeleton that sits still with a
+    menu around it passes early; watching in-flight requests is the upgrade.
+    """
     await asyncio.sleep(0.3)
     deadline = time.monotonic() + timeout
+    last, same = None, 0
     while time.monotonic() < deadline:
         try:
-            if await browser.evaluate("document.readyState") == "complete":
+            shape = await browser.evaluate(_PAGE_SHAPE_JS)
+            same = same + 1 if shape == last else 0
+            last = shape
+            if str(shape).startswith("true|true|") and same >= 3:
                 return
         except BrowserError:
-            pass  # document swapped mid-check; try again
+            last, same = None, 0  # document swapped mid-check; try again
         await asyncio.sleep(0.25)
 
 
@@ -112,7 +130,8 @@ async def run_action(step: TestStep, browser: BrowserSession, base_url: str) -> 
 
 
 async def execute_test(
-    browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str, attempt: int = 0
+    browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str, attempt: int = 0,
+    login: login_session.Saved | None = None,
 ) -> ExecutionResult:
     started = time.monotonic()
     result = ExecutionResult(status=ExecutionStatus.passed)
@@ -121,14 +140,24 @@ async def execute_test(
         result.status = ExecutionStatus.skipped
         result.error_message = f"Engine '{browser.engine.name}' lacks: {', '.join(missing)}"
         return result
+    signed_in = AUTH_PRECONDITION in (test.preconditions or [])
+    if signed_in and login is None:
+        result.status = ExecutionStatus.skipped
+        result.error_message = "Needs a saved login: sign in from the project's Login tab, then run again"
+        return result
 
     try:
         if Capability.viewport in browser.engine.capabilities:
             await browser.set_viewport(*DESKTOP)
         await browser.clear_observations()
         await browser.reset_state()  # no cookies or storage from the previous test (or the previous attempt)
+        if signed_in:
+            await browser.load_state(login.state)  # type: ignore[union-attr, attr-defined]
         await browser.navigate(test.start_url)
         await settle(browser)
+        if signed_in and normalize_url(await browser.get_current_url()) != normalize_url(test.start_url) \
+                and await login_session.shows_login_form(browser):
+            raise BrowserError("The saved login no longer works: the site asked to sign in again")
         if test.source == "journey":
             await fresh_state(browser, test.start_url)  # a recorded flow starts from an empty cart, not the last test's
         await guard_location(browser, base_url)
@@ -182,6 +211,10 @@ async def execute_test(
             result.screenshot_path = rel
         except BrowserError as exc:
             log.warning("screenshot failed for %s: %s", test.key, exc)
+    if signed_in:
+        secrets = login.secrets  # type: ignore[union-attr]
+        for name in ("step_results", "error_message", "final_url", "console_errors", "network_failures"):
+            setattr(result, name, redact(getattr(result, name), secrets))
     result.duration_ms = int((time.monotonic() - started) * 1000)
     return result
 
@@ -190,18 +223,20 @@ def _attempt(res: ExecutionResult) -> dict:
     return {"status": res.status.value, "failed_step": res.failed_step, "error": res.error_message, "duration_ms": res.duration_ms}
 
 
-async def execute_verified(browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str) -> ExecutionResult:
+async def execute_verified(
+    browser: BrowserSession, test: TestCase, base_url: str, evidence_key: str, login: login_session.Saved | None = None
+) -> ExecutionResult:
     """Run a test; if it fails or errors, re-run it from a clean state (until one attempt passes, at most
     FLAKE_RETRIES times) so a failure is only called reproducible when it reproduced.
 
     The returned result is always the *first* attempt, with its own evidence. A later pass never erases it: it
     changes the status to `flaky` instead, and every attempt stays in `attempts`."""
-    first = await execute_test(browser, test, base_url, evidence_key)
+    first = await execute_test(browser, test, base_url, evidence_key, login=login)
     first.attempts = [_attempt(first)]
     if first.status not in (ExecutionStatus.failed, ExecutionStatus.error):
         return first
     for n in range(1, settings.flake_retries + 1):
-        again = await execute_test(browser, test, base_url, evidence_key, attempt=n)
+        again = await execute_test(browser, test, base_url, evidence_key, attempt=n, login=login)
         first.attempts.append(_attempt(again))
         if again.status == ExecutionStatus.passed:
             break
@@ -217,7 +252,7 @@ async def run_tests(ctx: JobContext) -> None:
     async with SessionLocal() as db:
         run = await db.get(TestRun, ctx.job_id)
         project = await db.get(Project, run.project_id)
-        base_url, project_id = project.base_url, project.id
+        base_url, project_id, project_uid = project.base_url, project.id, project.public_id
         query = select(TestCase).where(TestCase.project_id == project_id).order_by(TestCase.id)
         if run.test_case_ids is not None:
             query = query.where(TestCase.id.in_(run.test_case_ids))
@@ -232,6 +267,9 @@ async def run_tests(ctx: JobContext) -> None:
     except UnsafeURLError as exc:
         raise RuntimeError(f"Target rejected: {exc}") from exc
 
+    behind_login = {t.id for t in tests if AUTH_PRECONDITION in (t.preconditions or [])}
+    login = login_session.load(project_uid) if behind_login else None
+
     caps = frozenset(Capability(c) for t in tests for c in t.required_capabilities)
     await ctx.update(total=len(tests))
     counts = {"passed": 0, "failed": 0, "errored": 0, "needs_review": 0, "flaky": 0}
@@ -239,9 +277,13 @@ async def run_tests(ctx: JobContext) -> None:
 
     async with open_session("execute", pin=target, extra=caps) as browser:
         await ctx.log(f"Browser session started ({browser.engine.name}); running {len(tests)} test(s)")
+        await ctx.update(os_isolated=await note_isolation(ctx, browser))
+        if login:
+            await login_session.restore(browser, login)  # fails the run early and clearly if the session has expired
+            await ctx.log(f"Saved login works; {len(behind_login)} test(s) run signed in")
         for n, test in enumerate(tests, 1):
             await ctx.log(f"{test.key}: {test.title}", current_test=f"{test.key} {test.title}"[:300])
-            res = await execute_verified(browser, test, base_url, f"runs/{ctx.job_id}")
+            res = await execute_verified(browser, test, base_url, f"runs/{ctx.job_id}", login)
             async with SessionLocal() as db:
                 execution = TestExecution(
                     run_id=ctx.job_id,
@@ -274,7 +316,8 @@ async def run_tests(ctx: JobContext) -> None:
                 linked = failed_bug or (questions[0] if questions else None)
                 if linked:
                     execution.bug_id = linked[0].id
-                new_bug_ids += [b.id for b, is_new in [*questions, *([failed_bug] if failed_bug else [])] if is_new]
+                if test.id not in behind_login:  # what is behind a login is never sent to the AI on our own initiative
+                    new_bug_ids += [b.id for b, is_new in [*questions, *([failed_bug] if failed_bug else [])] if is_new]
                 if res.status == ExecutionStatus.review:
                     # The owner already answered these questions: all "works as intended" passes; any stated expectation fails.
                     states = [b.status for b, _ in questions]

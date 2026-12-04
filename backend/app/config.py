@@ -53,10 +53,11 @@ class Settings:
 
     # Safety / limits
     allow_private_targets: bool = _bool("ALLOW_PRIVATE_TARGETS")
-    max_pages: int = int(os.getenv("CRAWL_MAX_PAGES", "15"))
-    max_depth: int = int(os.getenv("CRAWL_MAX_DEPTH", "2"))
+    # High enough to cover a whole site; they exist so an endless one (a calendar, generated links) still stops.
+    max_pages: int = int(os.getenv("CRAWL_MAX_PAGES", "500"))
+    max_depth: int = int(os.getenv("CRAWL_MAX_DEPTH", "20"))
     max_concurrent_jobs: int = int(os.getenv("MAX_CONCURRENT_JOBS", "2"))
-    job_timeout_seconds: float = float(os.getenv("JOB_TIMEOUT_SECONDS", "900"))
+    job_timeout_seconds: float = float(os.getenv("JOB_TIMEOUT_SECONDS", "14400"))
     # Deeper exploration. Clicking buttons is as safe as the button tests; submitting forms sends sample data to the
     # site, so it is off unless you point TestPilot at a staging site.
     explore_probe_buttons: bool = _bool("EXPLORE_PROBE_BUTTONS", True)
@@ -69,7 +70,20 @@ class Settings:
     egress_max_connections: int = int(os.getenv("EGRESS_MAX_CONNECTIONS", "64"))
     egress_idle_timeout: float = float(os.getenv("EGRESS_IDLE_TIMEOUT", "60"))
     egress_max_conn_bytes: int = int(os.getenv("EGRESS_MAX_CONNECTION_MB", "200")) * 1024 * 1024
-    egress_max_session_bytes: int = int(os.getenv("EGRESS_MAX_SESSION_MB", "1024")) * 1024 * 1024
+    egress_max_session_bytes: int = int(os.getenv("EGRESS_MAX_SESSION_MB", "4096")) * 1024 * 1024
+    # OS-level isolation of the browser (docs/SECURE_BROWSER_NETWORKING.md, layer 4). "required": no browser starts
+    # without it (use this in any shared deployment); "auto": use it when the host supports it, otherwise run
+    # unisolated and say so in the audit log and the report; "off": never.
+    browser_sandbox: str = os.getenv("BROWSER_SANDBOX", "auto").lower()
+    sandbox_memory_mb: int = int(os.getenv("SANDBOX_MEMORY_MB", "3072"))
+    sandbox_tasks: int = int(os.getenv("SANDBOX_MAX_TASKS", "1024"))
+    sandbox_cpu_percent: int = int(os.getenv("SANDBOX_CPU_PERCENT", "400"))  # 400 = four cores; 0 = no CPU cap
+    sandbox_tmp_mb: int = int(os.getenv("SANDBOX_TMP_MB", "512"))
+    sandbox_file_mb: int = int(os.getenv("SANDBOX_MAX_FILE_MB", "256"))
+    sandbox_max_seconds: int = int(os.getenv("SANDBOX_MAX_SECONDS", "14400"))
+    # With a saved login the engine is acting on a real account. Off (default): behind the login only navigation is
+    # clicked, and form and button tests are generated switched off. Turn on for a throwaway test account.
+    auth_allow_actions: bool = _bool("AUTH_ALLOW_ACTIONS")
     journeys_per_exploration: int = int(os.getenv("JOURNEYS_PER_EXPLORATION", "3"))
     # Recording is slow on free models (one call per step). Stop starting work after this long so the job survives.
     journey_budget_seconds: float = float(os.getenv("JOURNEY_BUDGET_SECONDS", "420"))
